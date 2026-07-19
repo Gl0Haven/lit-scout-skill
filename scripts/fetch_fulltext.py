@@ -15,6 +15,7 @@ PDF 来源解析顺序：arXiv id → arXiv PDF；否则 OpenAlex(open_access.oa
   # 单篇
   .venv/Scripts/python scripts/fetch_fulltext.py --arxiv 1706.03762 --out fulltext/
   .venv/Scripts/python scripts/fetch_fulltext.py --doi 10.1109/CVPR.2016.90 --email you@x.org --out fulltext/
+  .venv/Scripts/python scripts/fetch_fulltext.py --pdf-url https://host/paper.pdf --slug Paper2024 --out fulltext/
   # 批量(吃 corpus.json 的 papers 或自定义 [{slug,arxiv?,doi?,oaid?,title?}])
   .venv/Scripts/python scripts/fetch_fulltext.py --in corpus.json --out fulltext/ --email you@x.org
 输出：fulltext/<slug>.md（全文 markdown）+ stdout 一份 manifest JSON
@@ -87,6 +88,9 @@ def _get_json(url):
 
 def resolve_pdf_url(rec, email=None):
     """返回 (pdf_url, note) 或 (None, 原因)。只取开放获取。"""
+    direct = (rec.get("pdf_url") or "").strip()
+    if direct:
+        return direct, "direct-official-oa"
     arxiv = (rec.get("arxiv") or rec.get("resolved_arxiv") or "").strip()
     if arxiv:
         arxiv = re.sub(r"v\d+$", "", arxiv.rsplit("/", 1)[-1])
@@ -196,6 +200,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--in", dest="inp", help="corpus.json 或 [{slug,arxiv?,doi?,title?}] 列表")
     ap.add_argument("--arxiv"); ap.add_argument("--doi"); ap.add_argument("--title")
+    ap.add_argument("--pdf-url", help="已核验的官方开放 PDF URL；优先于 arXiv/OpenAlex/Unpaywall")
+    ap.add_argument("--slug", help="单篇模式的稳定输出名；默认使用 arXiv id、DOI 或标题")
     ap.add_argument("--out", default="fulltext", help="全文 markdown 落盘目录")
     ap.add_argument("--email", help="Unpaywall 兜底要用的邮箱(礼貌)")
     a = ap.parse_args()
@@ -203,10 +209,12 @@ def main():
     if a.inp:
         raw = json.loads(open(a.inp, encoding="utf-8").read())
         recs = raw.get("papers", raw) if isinstance(raw, dict) else raw
-    elif a.arxiv or a.doi:
-        recs = [{"slug": (a.arxiv or a.doi).replace("/", "_"), "arxiv": a.arxiv, "doi": a.doi, "title": a.title}]
+    elif a.arxiv or a.doi or a.pdf_url:
+        fallback_slug = a.arxiv or a.doi or a.title or "paper"
+        recs = [{"slug": a.slug or fallback_slug.replace("/", "_"),
+                 "arxiv": a.arxiv, "doi": a.doi, "title": a.title, "pdf_url": a.pdf_url}]
     else:
-        sys.stderr.write("需要 --in 或 --arxiv/--doi\n"); sys.exit(1)
+        sys.stderr.write("需要 --in 或 --arxiv/--doi/--pdf-url\n"); sys.exit(1)
     manifest = {}
     for rec in recs:
         slug = rec.get("slug") or (rec.get("title", "paper")[:40])

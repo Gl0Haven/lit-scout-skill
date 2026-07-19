@@ -3,7 +3,8 @@
 
 输入: verify_citations.py 产出的 verdict.json (confirmed/review/rejected 三档)。
 输出 (全部从同一份 canonical 记录派生, 杜绝 verdict->corpus->bib/report 漂移):
-  corpus.json, report.md, verified.bib, verified.ris, needs-review.md, rejected.md,
+  project.json, corpus.json, report.md, papers/<slug>.md + papers/_index.md,
+  verified.bib, verified.ris, needs-review.md, rejected.md,
   obsidian/<slug>.md + obsidian/_MOC.md
   可选: search-strategy.md(--search-log)。报告含 trust 可信度层(撤稿/评审层/引用热度)。
   模式产物经 --positioning / --circles 注入; 追踪累积用 --merge-corpus。
@@ -17,6 +18,25 @@ canonical 原则:
 用法: python build_outputs.py --verdict verdict.json --out <dir> --topic "<主题>"
 """
 import sys, json, re, os, argparse, ssl, unicodedata, urllib.parse, urllib.request, datetime
+
+
+def read_text(path):
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
+def read_json(path):
+    return json.loads(read_text(path))
+
+
+def write_text(path, content):
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(content)
+
+
+def write_json(path, value, *, indent=1):
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(value, fh, ensure_ascii=False, indent=indent)
 
 
 def _ctx():
@@ -97,6 +117,23 @@ def first_sentence(text, limit=300):
     return cut.rsplit(" ", 1)[0] + " …"
 
 
+def markdown_cell(value):
+    """把不可信的检索输入安全放进 Markdown 表格单元格。"""
+    return str(value if value is not None else "").replace("\r", " ").replace("\n", " ").replace("|", "\\|")
+
+
+def search_database_labels(databases):
+    labels = []
+    for item in databases or []:
+        if isinstance(item, dict):
+            name = item.get("name") or "(未填 source)"
+            platform = item.get("platform") or "(未填 platform)"
+            labels.append(f"{name} via {platform}")
+        else:
+            labels.append(str(item))
+    return labels
+
+
 def humanize_enrich(p):
     """把 enrichment_errors 工程日志转成给读者看的人话。"""
     errs = p.get("enrichment_errors") or []
@@ -151,12 +188,16 @@ def resolved_id(rec):
 
 
 def classify_venue(p, w):
-    """评审层判定: preprint / workshop / conference / journal / unknown。
+    """评审层判定: preprint / report / workshop / conference / journal / unknown。
     优先用 OpenAlex primary_location.source.type, 再用 venue 字符串兜底。"""
     v = (p.get("venue") or "").lower()
+    bibtype_override = (p.get("bibtype_override") or "").lower()
+    source_work_type = (p.get("work_type") or "").lower()
     loc = ((w or {}).get("primary_location") or {})
     st = ((loc.get("source") or {}).get("type") or "").lower()
     wtype = ((w or {}).get("type") or "").lower()
+    if bibtype_override == "techreport" or source_work_type in {"report", "techreport"}:
+        return "report"
     if p.get("arxiv") and not p.get("doi"):
         return "preprint"
     if "arxiv" in v or st == "repository" or wtype == "preprint" or "preprint" in v:
@@ -181,8 +222,8 @@ def compute_trust(p, w):
     if vs.startswith("published") and venue_type == "preprint":
         venue_type = "unknown"   # 已知有正式版但 venue 类型判不准, 不冤判为纯预印本
     peer_reviewed = {"journal": True, "conference": True, "workshop": True,
-                     "preprint": False}.get(venue_type)  # unknown -> None
-    if vs.startswith("published"):
+                     "preprint": False}.get(venue_type)  # report / unknown -> None
+    if vs.startswith("published") and venue_type != "report":
         peer_reviewed = True
     velocity = None
     yr, cited = p.get("year"), p.get("cited")
@@ -211,6 +252,45 @@ def compute_trust(p, w):
         "venue_quality": venue_quality,       # indexed / thin / None(判不准)
         "version_status": p.get("version_status"),  # 来自 dedup 的预印本<->出版归并
     }
+
+
+def refresh_trust_classification(p):
+    """人工类型修正后刷新派生可信度，但保留检索得到的撤稿/期刊质量事实。"""
+    prior = dict(p.get("trust") or {})
+    refreshed = compute_trust(p, None)
+    if "is_retracted" in prior:
+        refreshed["is_retracted"] = prior["is_retracted"]
+    if (prior.get("venue_type") == refreshed.get("venue_type") == "journal"
+            and prior.get("venue_quality") is not None):
+        refreshed["venue_quality"] = prior["venue_quality"]
+    p["trust"] = refreshed
+
+
+def apply_manual_overrides(papers, overrides):
+    """在语料合并后应用人工覆盖，并让导出类型与可信度展示保持一致。"""
+    overrides = overrides or {}
+    for p in papers:
+        ov = matched_key = None
+        for key in (p.get("slug"), p.get("doi"), p.get("arxiv"), p.get("id")):
+            if key and key in overrides:
+                ov, matched_key = overrides[key], key
+                break
+        if ov:
+            applied = {}
+            if ov.get("bibtype"):
+                p["bibtype_override"] = ov["bibtype"]
+                applied["bibtype"] = ov["bibtype"]
+            for field in ("venue", "year", "work_type"):
+                if field in ov and ov[field] is not None:
+                    p[field] = ov[field]
+                    applied[field] = ov[field]
+            p["override_meta"] = {
+                "matched_key": matched_key,
+                "applied": applied,
+                "reason": ov.get("reason", ""),
+            }
+        if ov or p.get("bibtype_override") or p.get("override_meta"):
+            refresh_trust_classification(p)
 
 
 def enrich(rec, code_map=None):
@@ -348,7 +428,7 @@ def write_bib(papers, path):
         if notes:
             fld.append(f"  note = {{{'; '.join(notes)}}}")
         out.append(f"@{bt}{{{p['slug'].lower()},\n" + ",\n".join(fld) + "\n}")
-    open(path, "w", encoding="utf-8").write("\n\n".join(out) + "\n")
+    write_text(path, "\n\n".join(out) + "\n")
 
 
 RIS_TY = {"article": "JOUR", "inproceedings": "CPAPER", "incollection": "CHAP",
@@ -379,7 +459,7 @@ def write_ris(papers, path):
             out.append("N1  - code: " + p["code_repo"])
         out.append("ER  - ")
         out.append("")
-    open(path, "w", encoding="utf-8").write("\n".join(out) + "\n")
+    write_text(path, "\n".join(out) + "\n")
 
 
 def _split_author(a):
@@ -411,7 +491,7 @@ def write_csl(papers, path):
         elif p["arxiv"]:
             item["URL"] = "https://arxiv.org/abs/" + p["arxiv"]
         out.append(item)
-    json.dump(out, open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    write_json(path, out)
 
 
 def write_enw(papers, path):
@@ -431,7 +511,418 @@ def write_enw(papers, path):
         elif p["arxiv"]:
             out.append("%U https://arxiv.org/abs/" + p["arxiv"])
         out.append("")
-    open(path, "w", encoding="utf-8").write("\n".join(out) + "\n")
+    write_text(path, "\n".join(out) + "\n")
+
+
+SUMMARY_DEPTH_LABELS = {"pass1": "第一遍", "pass2": "第二遍", "pass3": "第三遍"}
+SUMMARY_SCOPE_LABELS = {
+    "metadata+secondary": "元数据+二手材料",
+    "abstract": "摘要级",
+    "abstract+figures": "摘要+图表",
+    "fulltext": "全文",
+    "fulltext+artifacts": "全文+研究产物",
+    "unknown": "范围未注明",
+}
+SUMMARY_DECISION_LABELS = {"stop": "到此为止", "pass2": "进入第二遍", "pass3": "进入第三遍"}
+SUMMARY_DEPTH_RANK = {"pass1": 1, "pass2": 2, "pass3": 3}
+DEEP_SEED_ROLES = {"当前SOTA", "直接竞品", "必读"}
+
+
+def _summary_text(value):
+    return re.sub(r"\s+", " ", str(value or "")).strip()
+
+
+def _summary_list(value):
+    return value if isinstance(value, list) else []
+
+
+def required_pass3_slugs(papers, sota=None, seeds=None, positioning=None, circles=None):
+    """汇总正式交付中需要 Reviewer 级第三遍的论文。"""
+    required = {row.get("slug") for row in (sota or []) if row.get("slug")}
+    required.update(seed.get("slug") for seed in (seeds or [])
+                    if seed.get("slug") and seed.get("role") in DEEP_SEED_ROLES)
+    required.update(item.get("slug") for item in ((circles or {}).get("core") or []) if item.get("slug"))
+    for key in ("neighbors", "must_cite"):
+        required.update(item.get("slug") for item in ((positioning or {}).get(key) or []) if item.get("slug"))
+    for paper in papers:
+        role = str(((paper.get("paper_summary") or {}).get("positioning") or {}).get("role") or "")
+        if any(keyword in role for keyword in DEEP_SEED_ROLES):
+            required.add(paper.get("slug"))
+    return {slug for slug in required if slug}
+
+
+def summary_depth_counts(papers):
+    counts = {depth: 0 for depth in SUMMARY_DEPTH_RANK}
+    for paper in papers:
+        depth = (paper.get("paper_summary") or {}).get("read_depth")
+        if depth in counts:
+            counts[depth] += 1
+    return counts
+
+
+def render_depth_exception(record):
+    exception = record.get("depth_exception") if isinstance(record, dict) else None
+    if not isinstance(exception, dict):
+        return []
+    attempted = [_summary_text(item) for item in _summary_list(exception.get("attempted_sources"))]
+    attempted = [item for item in attempted if item]
+    line = (f"**深读例外**：目标 {SUMMARY_DEPTH_LABELS.get(exception.get('required_depth'), exception.get('required_depth', '?'))}"
+            f" · `{_summary_text(exception.get('code')) or 'unknown'}` · "
+            f"{_summary_text(exception.get('reason')) or '未说明原因'}")
+    if _summary_text(exception.get("last_attempted")):
+        line += f" · 最后尝试: {exception['last_attempted']}"
+    if attempted:
+        line += " · 已尝试: " + "；".join(attempted)
+    return [line]
+
+
+def _legacy_scope(source_type):
+    value = _summary_text(source_type).lower()
+    if "full" in value or "全文" in value:
+        return "fulltext"
+    if "abstract" in value or "摘要" in value:
+        return "abstract"
+    return "unknown"
+
+
+def normalize_summary_record(raw, paper=None):
+    """把 summaries v2、旧版摘要和缺失摘要归一为可审计记录。"""
+    paper = paper or {}
+    if (isinstance(raw, dict) and raw.get("schema_version") == 2
+            and raw.get("status") in {None, "structured"}):
+        record = dict(raw)
+        record["schema_version"] = 2
+        record["status"] = "structured"
+        record.setdefault("read_depth", "pass1")
+        record.setdefault("source_scope", "unknown")
+        return record
+
+    if isinstance(raw, dict) and raw.get("status") == "structured":
+        # 保留异常版本号，交由 check_outputs 明确报错，不能静默升级。
+        return dict(raw)
+
+    if isinstance(raw, dict) and raw.get("status") == "not_provided":
+        record = dict(raw)
+        record.setdefault("schema_version", 1)
+        record.setdefault("summary", paper.get("tldr") or "(摘要不可得)")
+        return record
+
+    legacy = raw if isinstance(raw, str) else (raw.get("summary") if isinstance(raw, dict) else "")
+    legacy = _summary_text(legacy)
+    if legacy:
+        meta = raw if isinstance(raw, dict) else {}
+        return {
+            "schema_version": 1,
+            "status": "legacy",
+            "read_depth": "unspecified",
+            "source_scope": _legacy_scope(meta.get("source_type")),
+            "summary": legacy,
+            "source_type": meta.get("source_type", ""),
+            "source_url_or_id": meta.get("source_url_or_id", ""),
+            "evidence": meta.get("evidence", ""),
+            "note": meta.get("note", ""),
+        }
+
+    if isinstance(raw, dict) and raw:
+        return {
+            "schema_version": raw.get("schema_version"),
+            "status": "invalid",
+            "summary": "",
+            "raw_fields": sorted(raw),
+            "note": "摘要对象既不是 summaries v2，也没有旧版 summary 字段。",
+        }
+
+    return {
+        "schema_version": 1,
+        "status": "not_provided",
+        "read_depth": "unspecified",
+        "source_scope": "unknown",
+        "summary": paper.get("tldr") or "(摘要不可得)",
+        "note": "未提供结构化论文总结；当前文字仅为 metadata TL;DR 回退。",
+    }
+
+
+def summary_provenance(record):
+    record = record or {}
+    bits = []
+    if record.get("status") == "structured":
+        bits.append("来源范围: " + SUMMARY_SCOPE_LABELS.get(record.get("source_scope"), record.get("source_scope", "?")))
+    elif record.get("source_type"):
+        bits.append("来源类型: " + _summary_text(record["source_type"]))
+    if record.get("source_url_or_id"):
+        bits.append("来源: " + _summary_text(record["source_url_or_id"]))
+    if record.get("evidence"):
+        bits.append("全局证据: " + _summary_text(record["evidence"]))
+    if record.get("note"):
+        bits.append("注: " + _summary_text(record["note"]))
+    return " · ".join(bits)
+
+
+def _summary_item_text(item):
+    return _summary_text(item.get("text") if isinstance(item, dict) else item)
+
+
+def _first_dict(items):
+    return next((item for item in _summary_list(items) if isinstance(item, dict)), {})
+
+
+def _overview_fallback(record):
+    """从旧 summaries v2 合成可独立理解的项目总览，不伪造原文之外的信息。"""
+    p1 = record.get("pass1") or {}
+    p2 = record.get("pass2") or {}
+    first_claim = _first_dict(p2.get("claims"))
+    limitations = p2.get("limitations") or {}
+    first_limitation = _first_dict(limitations.get("items"))
+    parts = []
+    for value in (p1.get("gist"), p2.get("method"), first_claim.get("claim")):
+        value = _summary_text(value)
+        if value and value not in parts:
+            parts.append(value)
+    limitation = _summary_text(first_limitation.get("text"))
+    if limitation:
+        parts.append("主要边界是：" + limitation)
+    return " ".join(parts) or _summary_text(record.get("summary")) or "(摘要不可得)"
+
+
+def _overview_points(record):
+    overview = record.get("overview") if isinstance(record.get("overview"), dict) else {}
+    points = [_summary_item_text(x) for x in _summary_list(overview.get("key_points"))]
+    points = [x for x in points if x]
+    if points:
+        return points[:3]
+    p1 = record.get("pass1") or {}
+    contributions = [_summary_item_text(x) for x in _summary_list(p1.get("contributions"))]
+    return [x for x in contributions if x][:3]
+
+
+def render_summary_obsidian(record):
+    """渲染完整分层总结；报告只呈现较紧凑的研究卡片。"""
+    record = record or {}
+    status = record.get("status")
+    lines = ["## 论文总结", ""]
+    if status != "structured":
+        label = "旧版摘要" if status == "legacy" else "未提供结构化总结"
+        lines += [f"> **{label}**", "", _summary_text(record.get("summary")) or "(摘要不可得)"]
+        if status == "invalid":
+            lines += ["", "_摘要输入格式无效；请按 summaries v2 重建。_"]
+    else:
+        depth = record.get("read_depth")
+        scope = record.get("source_scope")
+        lines += [f"> 阅读深度: {SUMMARY_DEPTH_LABELS.get(depth, depth)} · "
+                  f"source_scope: {scope}（{SUMMARY_SCOPE_LABELS.get(scope, '未知')}）", "",
+                  "### 第一遍：筛选与五问", ""]
+        exception_lines = render_depth_exception(record)
+        if exception_lines:
+            lines[2:2] = [f"> {exception_lines[0]}", ""]
+        p1 = record.get("pass1") or {}
+        labels = (("一句话主旨", "gist"), ("研究类别", "category"), ("研究背景", "context"),
+                  ("Correctness 初筛", "correctness"), ("表达清晰度", "clarity"),
+                  ("为什么重要", "importance"), ("与你的课题关系", "relevance"))
+        for label, key in labels:
+            if _summary_text(p1.get(key)):
+                lines.append(f"**{label}**：{_summary_text(p1[key])}")
+                lines.append("")
+        contributions = _summary_list(p1.get("contributions"))
+        if contributions:
+            lines.append("**主要贡献**")
+            lines += [f"- {_summary_item_text(x)}" for x in contributions if _summary_item_text(x)]
+            lines.append("")
+        decision = SUMMARY_DECISION_LABELS.get(p1.get("decision"), p1.get("decision", "未判断"))
+        lines += [f"**阅读决策**：{decision}。{_summary_text(p1.get('reason'))}", ""]
+
+        if depth in ("pass2", "pass3"):
+            p2 = record.get("pass2") or {}
+            lines += ["### 第二遍：方法、主张与证据", ""]
+            if _summary_text(p2.get("method")):
+                lines += [f"**方法概述**：{_summary_text(p2['method'])}", ""]
+            claims = _summary_list(p2.get("claims"))
+            lines.append("**关键主张**")
+            if claims:
+                for claim in claims:
+                    if not isinstance(claim, dict):
+                        continue
+                    lines.append(f"- **{_summary_text(claim.get('locator')) or '定位缺失'}** · "
+                                 f"{_summary_text(claim.get('claim'))} · 证据: {_summary_text(claim.get('evidence'))}")
+            else:
+                lines.append("- 未记录可定位的主张-证据对。")
+            lines += ["", "### 图表/实验审读", ""]
+            figure_status = p2.get("figure_status", "not_assessed")
+            figures = _summary_list(p2.get("figures"))
+            if figure_status == "reviewed" and figures:
+                for fig in figures:
+                    if not isinstance(fig, dict):
+                        continue
+                    lines.append(f"- **{_summary_text(fig.get('locator')) or '图表定位缺失'}** · "
+                                 f"实验: {_summary_text(fig.get('experiment'))} · "
+                                 f"对照: {_summary_text(fig.get('control')) or 'not_assessed'} · "
+                                 f"发现: {_summary_text(fig.get('finding'))} · "
+                                 f"判断: {_summary_text(fig.get('assessment'))} · "
+                                 f"证据: {_summary_text(fig.get('evidence'))}")
+            else:
+                lines.append(f"- 状态: `{figure_status}`。不把未检查图表写成已审读。")
+            limitations = p2.get("limitations") or {}
+            lines += ["", "### 局限与待解问题", "",
+                      f"**局限状态**：`{limitations.get('status', 'not_assessed')}`"]
+            for item in _summary_list(limitations.get("items")):
+                if isinstance(item, dict):
+                    lines.append(f"- {_summary_text(item.get('text'))} · "
+                                 f"依据: {item.get('basis', '未注明')} · "
+                                 f"{_summary_text(item.get('locator'))} · "
+                                 f"证据: {_summary_text(item.get('evidence'))}")
+            for question in _summary_list(p2.get("questions")):
+                if _summary_item_text(question):
+                    lines.append(f"- 待解: {_summary_item_text(question)}")
+            lines.append("")
+        else:
+            reason = _summary_text(p1.get("reason")) or "当前相关性或可用证据不足，阅读停在第一遍。"
+            lines += ["### 第二遍：方法、主张与证据", "",
+                      "> 状态: 未进入", "",
+                      f"**第一遍结论**：{reason}", "",
+                      "尚未核查方法细节、主张-证据对和图表，因此不把第一遍材料扩写成第二遍结论。", ""]
+
+        if depth == "pass3":
+            p3 = record.get("pass3") or {}
+            lines += ["### 第三遍：Reviewer 复核", "", "**关键假设**"]
+            for item in _summary_list(p3.get("assumptions")):
+                if isinstance(item, dict):
+                    lines.append(f"- {_summary_text(item.get('text'))} · "
+                                 f"依据: {item.get('basis', '未注明')} · "
+                                 f"{_summary_text(item.get('locator'))} · "
+                                 f"证据: {_summary_text(item.get('evidence'))}")
+            lines += ["", "**Reviewer 问题**"]
+            lines += [f"- {_summary_item_text(x)}" for x in _summary_list(p3.get("reviewer_questions"))
+                      if _summary_item_text(x)]
+            reproduction = p3.get("reproduction") or {}
+            lines += ["", f"**复现状态**：`{reproduction.get('status', 'not_assessed')}`"
+                      + (f" · 证据: {_summary_text(reproduction.get('evidence'))}" if reproduction.get("evidence") else ""),
+                      "", "**后续研究**"]
+            lines += [f"- {_summary_item_text(x)}" for x in _summary_list(p3.get("next_steps"))
+                      if _summary_item_text(x)]
+            lines.append("")
+        else:
+            status_note = ("已完成第二遍，但尚未进入 Reviewer 级复核。"
+                           if depth == "pass2"
+                           else "第二遍尚未完成，因此不进入 Reviewer 级复核。")
+            lines += ["### 第三遍：Reviewer 复核", "",
+                      "> 状态: 未进入", "",
+                      status_note,
+                      "未生成关键假设、Reviewer 问题或复现结论，避免用推测冒充第三遍审读。", ""]
+
+        positioning = record.get("positioning") or {}
+        if positioning:
+            lines += ["### 研究定位", "",
+                      f"**角色**：{_summary_text(positioning.get('role')) or '未判断'}",
+                      "", f"**理由**：{_summary_text(positioning.get('reason')) or '未提供'}", ""]
+        external = _summary_list(record.get("external_context"))
+        if external:
+            lines += ["### 外部语境（与论文原文分离）", ""]
+            for item in external:
+                if isinstance(item, dict):
+                    lines.append(f"- {_summary_text(item.get('text'))} · "
+                                 f"来源: {_summary_text(item.get('source'))} · "
+                                 f"证据: {_summary_text(item.get('evidence'))}")
+
+    lines += ["", "## 来源证据"]
+    provenance = summary_provenance(record)
+    lines.append(provenance or "未提供独立来源标识；请回到 canonical metadata 与原文核对。")
+    return lines
+
+
+def render_summary_report(record):
+    """渲染可独立理解的精炼总述；完整 Keshav 三遍复核留在逐篇笔记。"""
+    record = record or {}
+    if record.get("status") != "structured":
+        label = "旧版摘要" if record.get("status") == "legacy" else "未提供结构化总结"
+        return [f"**摘要状态**：{label}", "",
+                f"**精炼总结**：{_summary_text(record.get('summary')) or '(摘要不可得)'}"]
+
+    depth, scope = record.get("read_depth"), record.get("source_scope")
+    p1 = record.get("pass1") or {}
+    overview = record.get("overview") if isinstance(record.get("overview"), dict) else {}
+    summary = _summary_text(overview.get("summary")) or _overview_fallback(record)
+    lines = [f"**精炼总结**：{summary}", ""]
+    points = _overview_points(record)
+    if points:
+        lines.append("**核心要点**")
+        lines += [f"- {point}" for point in points]
+        lines.append("")
+    read_for = (_summary_text(overview.get("read_for")) or _summary_text(p1.get("relevance"))
+                or _summary_text(p1.get("importance")))
+    if read_for:
+        lines += [f"**深读价值**：{read_for}", ""]
+    decision = SUMMARY_DECISION_LABELS.get(p1.get("decision"), p1.get("decision", "未判断"))
+    decision_reason = _summary_text(p1.get("reason"))
+    lines += [f"**阅读状态**：{SUMMARY_DEPTH_LABELS.get(depth, depth)} · "
+              f"{SUMMARY_SCOPE_LABELS.get(scope, scope)} · {decision}"
+              + (f"。{decision_reason}" if decision_reason else ""), ""]
+    exception_lines = render_depth_exception(record)
+    if exception_lines:
+        lines += exception_lines + [""]
+
+    if depth in ("pass2", "pass3"):
+        p2 = record.get("pass2") or {}
+        limitations = p2.get("limitations") or {}
+        first_limitation = _first_dict(limitations.get("items"))
+        boundary = _summary_text(first_limitation.get("text"))
+        if boundary:
+            lines += [f"**边界/局限**：{boundary}", ""]
+
+    positioning = record.get("positioning") or {}
+    if positioning:
+        lines += [f"**研究定位**：{_summary_text(positioning.get('role')) or '未判断'} · "
+                  f"{_summary_text(positioning.get('reason'))}", ""]
+    return lines[:-1] if lines and not lines[-1] else lines
+
+
+def _citation_maps(papers, edges):
+    by = {p["slug"]: p for p in papers}
+    cited_in, cites = {s: [] for s in by}, {s: [] for s in by}
+    for cited, citing in edges:
+        if cited in cited_in and citing in cites:
+            cites[citing].append(cited)
+            cited_in[cited].append(citing)
+    return by, cited_in, cites
+
+
+def paper_detail_rank(paper, seed_order):
+    """项目索引排序：种子按输入顺序优先，其余按阅读深度和引用量。"""
+    slug = paper["slug"]
+    summary = paper.get("paper_summary") or {}
+    depth_rank = {"pass3": 0, "pass2": 1, "pass1": 2}.get(summary.get("read_depth"), 3)
+    cited_rank = -(paper.get("cited") or 0)
+    if slug in seed_order:
+        return (0, seed_order[slug], 0, cited_rank, slug)
+    return (1, 0, depth_rank, cited_rank, slug)
+
+
+def render_paper_note(p, summary, role, cites, cited_in, project_navigation=False):
+    """统一生成完整论文笔记，供项目目录和 Obsidian 两个入口复用。"""
+    ident = f"doi: {p['doi']}" if p["doi"] else (f"arxiv: {p['arxiv']}" if p["arxiv"] else "id:")
+    tags = ["seed/" + re.sub(r"\s+", "-", role)] if role else []
+    tr = p.get("trust") or {}
+    fm = ["---", f'title: "{p["title"]}"', f'authors: [{", ".join(p["authors"])}]',
+          f"year: {p['year']}", f'venue: "{p["venue"]}"', ident,
+          f"cited_by: {p['cited']}",
+          f'venue_type: {tr.get("venue_type") or "unknown"}',
+          f'peer_reviewed: {tr.get("peer_reviewed")}',
+          f'retracted: {bool(tr.get("is_retracted"))}',
+          f"tags: [{', '.join(tags)}]", "---", ""]
+    body = [f"# {p['title']}", ""]
+    if project_navigation:
+        body += ["[返回项目总览](../report.md) · [逐篇总结索引](_index.md)", ""]
+    body += render_summary_obsidian(summary)
+    body += ["", "## 集合内引用图 (relation=cites, 证据=referenced_works; 非方法谱系)"]
+    for slug in cites:
+        body.append(f"- cites:: [[{slug}]]")
+    for slug in cited_in:
+        body.append(f"- cited-by:: [[{slug}]]")
+    if p["code_repo"] != "none-found":
+        meta = p.get("code_meta") or {}
+        tag = "official" if meta.get("official") else "community"
+        body += ["", "## 代码",
+                 f"- {p['code_repo']} — {tag} · {meta.get('source','?')}"
+                 + (f" · 证据: {meta['evidence']}" if meta.get("evidence") else "")]
+    return "\n".join(fm + body) + "\n"
 
 
 def write_obsidian(papers, edges, outdir, summaries=None, taxonomy=None, seeds=None):
@@ -440,49 +931,13 @@ def write_obsidian(papers, edges, outdir, summaries=None, taxonomy=None, seeds=N
         if old.endswith(".md"):
             os.remove(os.path.join(outdir, old))
     summaries = summaries or {}
-    by = {p["slug"]: p for p in papers}
+    by, cited_in, cites = _citation_maps(papers, edges)
     role_of = {s.get("slug"): s.get("role") for s in (seeds or [])}
-    cited_in, cites = {s: [] for s in by}, {s: [] for s in by}
-    for a, b in edges:
-        cites[b].append(a)        # b cites a
-        cited_in[a].append(b)
     for p in papers:
         s = p["slug"]
-        ident = f"doi: {p['doi']}" if p["doi"] else (f"arxiv: {p['arxiv']}" if p["arxiv"] else "id:")
-        tags = ["seed/" + re.sub(r"\s+", "-", role_of[s])] if role_of.get(s) else []
-        tr = p.get("trust") or {}
-        fm = ["---", f'title: "{p["title"]}"', f'authors: [{", ".join(p["authors"])}]',
-              f"year: {p['year']}", f'venue: "{p["venue"]}"', ident,
-              f"cited_by: {p['cited']}",
-              f'venue_type: {tr.get("venue_type") or "unknown"}',
-              f'peer_reviewed: {tr.get("peer_reviewed")}',
-              f'retracted: {bool(tr.get("is_retracted"))}',
-              f"tags: [{', '.join(tags)}]", "---", ""]
-        sm = summaries.get(s)
-        if isinstance(sm, dict):
-            summ, prov = sm.get("summary", ""), sm
-        elif isinstance(sm, str) and sm:
-            summ, prov = sm, {}
-        else:
-            summ, prov = (p.get("tldr") or "(摘要不可得)"), {}
-        body = [f"# {p['title']}", "", "## 论文总结", summ]
-        ev = " · ".join(f"{lab}: {prov[k]}" for lab, k in
-                        (("来源类型", "source_type"), ("来源", "source_url_or_id"),
-                         ("证据", "evidence"), ("注", "note")) if prov.get(k))
-        if ev:
-            body += ["", "## 来源证据", ev]
-        body += ["", "## 集合内引用图 (relation=cites, 证据=referenced_works; 非方法谱系)"]
-        for a in cites[s]:
-            body.append(f"- cites:: [[{a}]]")
-        for b in cited_in[s]:
-            body.append(f"- cited-by:: [[{b}]]")
-        if p["code_repo"] != "none-found":
-            m = p.get("code_meta") or {}
-            tag = "official" if m.get("official") else "community"
-            body += ["", "## 代码",
-                     f"- {p['code_repo']} — {tag} · {m.get('source','?')}"
-                     + (f" · 证据: {m['evidence']}" if m.get("evidence") else "")]
-        open(os.path.join(outdir, f"{s}.md"), "w", encoding="utf-8").write("\n".join(fm + body) + "\n")
+        sm = p.get("paper_summary") or normalize_summary_record(summaries.get(s), p)
+        write_text(os.path.join(outdir, f"{s}.md"),
+                   render_paper_note(p, sm, role_of.get(s), cites[s], cited_in[s]))
     # _MOC: 有 taxonomy 则按流派分组(研究地图); 否则扁平. 标题用 [[slug|短标题]] 不硬切
     moc = ["# MOC — 研究地图", ""]
     if taxonomy:
@@ -508,7 +963,32 @@ def write_obsidian(papers, edges, outdir, summaries=None, taxonomy=None, seeds=N
         moc += ["> 未提供 taxonomy；扁平索引(由 taxonomy_agent 重聚类后可分组)。", ""]
         for p in sorted(papers, key=lambda x: -(x["cited"] or 0)):
             moc.append(f"- [[{p['slug']}|{short_title(p['title'])}]] — {p['title']}")
-    open(os.path.join(outdir, "_MOC.md"), "w", encoding="utf-8").write("\n".join(moc) + "\n")
+    write_text(os.path.join(outdir, "_MOC.md"), "\n".join(moc) + "\n")
+
+
+def write_paper_details(papers, edges, outdir, seeds=None):
+    """项目内逐篇深读层：每篇一份完整 Keshav 三遍式笔记。"""
+    os.makedirs(outdir, exist_ok=True)
+    for old in os.listdir(outdir):
+        if old.endswith(".md"):
+            os.remove(os.path.join(outdir, old))
+    by, cited_in, cites = _citation_maps(papers, edges)
+    role_of = {s.get("slug"): s.get("role") for s in (seeds or [])}
+    seed_order = {s.get("slug"): i for i, s in enumerate(seeds or []) if s.get("slug")}
+    ranked = sorted(papers, key=lambda p: paper_detail_rank(p, seed_order))
+    index = ["# 逐篇详细总结", "",
+             "本目录保存完整的 Keshav 三遍式阅读记录；种子论文按输入顺序优先，"
+             "其余按阅读深度和引用量排列。项目级精炼总述见 [report.md](../report.md)。", ""]
+    for p in ranked:
+        slug = p["slug"]
+        summary = p.get("paper_summary") or normalize_summary_record(None, p)
+        write_text(os.path.join(outdir, f"{slug}.md"),
+                   render_paper_note(p, summary, role_of.get(slug), cites[slug], cited_in[slug], True))
+        depth = summary.get("read_depth", "unspecified")
+        role = f" · {role_of[slug]}" if role_of.get(slug) else ""
+        index.append(f"- [{slug} — {p['title']}]({slug}.md) · "
+                     f"{SUMMARY_DEPTH_LABELS.get(depth, depth)}{role}")
+    write_text(os.path.join(outdir, "_index.md"), "\n".join(index) + "\n")
 
 
 def main():
@@ -516,14 +996,18 @@ def main():
     ap.add_argument("--verdict", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--topic", default="research landscape")
-    ap.add_argument("--summaries", help="可选结构化 JSON {slug:{summary,source_type,source_url_or_id,evidence,note}}")
+    ap.add_argument("--summaries", help="可选 summaries v2（三遍阅读、逐条证据、图表审读）；兼容旧版 {slug:{summary,...}}")
     ap.add_argument("--code-repos", help="可选 JSON {doi/arxiv/title-key:{url,source,official,stars,evidence}}; 无则全 none-found")
     ap.add_argument("--taxonomy", help="可选 JSON [{family,idea,members:[slug],evidence}]; 方法重聚类")
-    ap.add_argument("--sota", help="可选 JSON [{slug,method,dataset,metric,value,note,evidence,source}]")
+    ap.add_argument(
+        "--sota",
+        help=("可选 JSON [{slug,method,dataset,metric,value,kind,evidence,source,locator?}]; "
+              "slug 须 confirmed，kind 为 quantitative|qualitative，定量项须真实数值与 locator"),
+    )
     ap.add_argument("--seeds", help="可选 JSON [{slug,role}]; role 推荐 奠基/里程碑/方法基座/当前SOTA/直接竞品/最新近邻/必读")
-    ap.add_argument("--overrides", help="可选 JSON {slug|doi|arxiv|id:{bibtype?,venue?,year?,work_type?,reason}}; 人工导出修正")
+    ap.add_argument("--overrides", help="可选 JSON {slug|doi|arxiv|id:{bibtype?,venue?,year?,work_type?,reason}}; 人工元数据/导出修正")
     ap.add_argument("--search-log", dest="search_log",
-                    help="可选 JSON {date,databases,queries:[{db,string,cluster,hits}],inclusion,exclusion,counts}; 生成检索可复现报告")
+                    help="可选 JSON；记录 source/platform、逐式日期、去重方法、PRISMA 流程计数、排除原因和补充检索")
     ap.add_argument("--merge-corpus", dest="merge_corpus",
                     help="可选 上一次 corpus.json 路径; 追踪模式累积用: 把旧 confirmed 并入本次, 不丢历史笔记")
     ap.add_argument("--positioning",
@@ -533,7 +1017,7 @@ def main():
     a = ap.parse_args()
 
     def load(path, default):
-        return json.loads(open(path, encoding="utf-8").read()) if path and os.path.exists(path) else default
+        return read_json(path) if path and os.path.exists(path) else default
     summaries = load(a.summaries, {})
     code_map = load(a.code_repos, {})
     taxonomy = load(a.taxonomy, None)   # None=未提供(报告明示), []=空
@@ -547,30 +1031,14 @@ def main():
         sys.stdout.reconfigure(encoding="utf-8")
     except Exception:
         pass
-    v = json.loads(open(a.verdict, encoding="utf-8").read())
+    v = read_json(a.verdict)
     os.makedirs(a.out, exist_ok=True)
     papers = [enrich(r, code_map) for r in v.get("confirmed", [])]
     for p in papers:
         p["_new_this_run"] = True   # 本次验证门新确认的(追踪 digest 用)
-    # 人工覆盖: 匹配顺序 slug -> doi -> arxiv -> id; 记命中 key; bibtype 只改导出, 不反向伪造 work_type
-    for p in papers:
-        ov = mk = None
-        for k in (p["slug"], p["doi"], p["arxiv"], p["id"]):
-            if k and k in overrides:
-                ov, mk = overrides[k], k
-                break
-        if not ov:
-            continue
-        applied = {}
-        if ov.get("bibtype"):
-            p["bibtype_override"] = ov["bibtype"]; applied["bibtype"] = ov["bibtype"]
-        for fld in ("venue", "year", "work_type"):  # 仅在 override 显式给出时才改源字段
-            if fld in ov and ov[fld] is not None:
-                p[fld] = ov[fld]; applied[fld] = ov[fld]
-        p["override_meta"] = {"matched_key": mk, "applied": applied, "reason": ov.get("reason", "")}
     # 追踪模式累积: 并入上次 corpus 的 confirmed(已富化), 按 doi/arxiv/slug 去重, 不重抓网络
     if a.merge_corpus and os.path.exists(a.merge_corpus):
-        prev = json.loads(open(a.merge_corpus, encoding="utf-8").read()).get("papers", [])
+        prev = read_json(a.merge_corpus).get("papers", [])
         def pid(p):
             return (p.get("doi") or "").lower() or (p.get("arxiv") or "").lower() or p.get("slug")
         have = {pid(p) for p in papers}
@@ -579,49 +1047,76 @@ def main():
                 pp["_new_this_run"] = False
                 papers.append(pp)
                 have.add(pid(pp))
+    # 在 merge 后统一应用，确保历史语料也能收到本次人工修正。bibtype 不回写源 work_type，
+    # 但会同步派生的 trust 分类，避免 @techreport 仍显示为期刊（评审）。
+    apply_manual_overrides(papers, overrides)
+    # 摘要也进入 canonical 数据流。新输入优先；追踪模式未重做摘要时保留旧 corpus 的 paper_summary。
+    for p in papers:
+        raw_summary = summaries[p["slug"]] if p["slug"] in summaries else p.get("paper_summary")
+        p["paper_summary"] = normalize_summary_record(raw_summary, p)
     by_oa = {p["oaid"]: p for p in papers if p.get("oaid")}
     edges = []
     for p in papers:
         for r in p["refs"]:
             if r in by_oa and by_oa[r]["slug"] != p["slug"]:
                 edges.append((by_oa[r]["slug"], p["slug"]))  # (cited, citing)
-    json.dump({"topic": a.topic, "papers": papers, "citation_edges": edges,
-               "edge_semantics": "cites (集合内引用图; 非 builds-on/谱系, 无逐边原文 evidence)",
-               "taxonomy": taxonomy, "sota": sota, "seeds": seeds,
-               "positioning": positioning, "circles": circles},
-              open(os.path.join(a.out, "corpus.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    write_json(os.path.join(a.out, "corpus.json"),
+               {"topic": a.topic, "papers": papers, "citation_edges": edges,
+                "output_schema_version": 2,
+                 "summary_schema_version": 2,
+                 "edge_semantics": "cites (集合内引用图; 非 builds-on/谱系, 无逐边原文 evidence)",
+                 "taxonomy": taxonomy, "sota": sota, "seeds": seeds,
+                 "positioning": positioning, "circles": circles,
+                 "search_log": search_log})
     write_bib(papers, os.path.join(a.out, "verified.bib"))
     write_ris(papers, os.path.join(a.out, "verified.ris"))
     write_csl(papers, os.path.join(a.out, "verified.csl.json"))   # Zotero/pandoc
     write_enw(papers, os.path.join(a.out, "verified.enw"))        # EndNote
     write_obsidian(papers, edges, os.path.join(a.out, "obsidian"), summaries, taxonomy, seeds)
+    write_paper_details(papers, edges, os.path.join(a.out, "papers"), seeds)
+    write_json(os.path.join(a.out, "project.json"), {
+        "output_schema_version": 2,
+        "project_name": a.topic,
+        "project_folder": os.path.basename(os.path.normpath(a.out)),
+        "paper_count": len(papers),
+        "summary_schema_version": 2,
+        "overview": "report.md",
+        "paper_index": "papers/_index.md",
+        "paper_notes": "papers",
+        "obsidian_index": "obsidian/_MOC.md",
+    })
     # report.md — At a glance + 卡片式; 完整 title/venue 不截断
     by = {p["slug"]: p for p in papers}
     ranked = sorted(papers, key=lambda x: -(x["cited"] or 0))
     nrev, nrej = len(v.get("review", [])), len(v.get("rejected", []))
     ncode = sum(1 for p in papers if p["code_repo"] != "none-found")
     ntax = len(taxonomy) if taxonomy else 0
-
-    def prov_line(p):
-        s = summaries.get(p["slug"])
-        if not isinstance(s, dict):
-            return None
-        bits = [s.get(k2) and f"{lab}: {s[k2]}" for lab, k2 in
-                (("来源类型", "source_type"), ("来源", "source_url_or_id"), ("注", "note"))]
-        return " · ".join(b for b in bits if b)
-
-    def summ_text(p):
-        s = summaries.get(p["slug"])
-        if isinstance(s, dict):
-            return s.get("summary", "")
-        if isinstance(s, str) and s:
-            return s
-        return p.get("tldr") or "(摘要不可得)"
+    depth_counts = summary_depth_counts(papers)
+    deep_slugs = required_pass3_slugs(papers, sota, seeds, positioning, circles)
 
     L = [f"# 调研产物 — {a.topic}", "",
          f"> **At a glance** — {len(papers)} confirmed · {nrev} review · {nrej} rejected · "
-         f"{ncode} code repos · {len(edges)} citation edges · {ntax} taxonomy 流派", "",
+         f"{ncode} code repos · {len(edges)} citation edges · {ntax} taxonomy 流派 · "
+         f"pass3 {depth_counts['pass3']} / pass2 {depth_counts['pass2']} / pass1 {depth_counts['pass1']}", "",
+         "[逐篇 Keshav 三遍式详细总结](papers/_index.md)", "",
          "_canonical 数据流(id/title/year 取自验证门) · 关系=cites 引用图(非谱系)_", ""]
+
+    L += ["## 阅读覆盖与证据缺口", "",
+          f"**覆盖计数**：pass3={depth_counts['pass3']} · pass2={depth_counts['pass2']} · "
+          f"pass1={depth_counts['pass1']}", "",
+          "**交付门槛**：正式 confirmed 论文至少完成第二遍；核心、必读、SOTA 和直接竞品完成第三遍。"
+          "原文确实不可得时可降级，但必须记录目标深度、原因和尝试过的来源。", "",
+          f"**第三遍目标集**：{len(deep_slugs)} 篇"
+          + (" · " + "、".join(sorted(deep_slugs)) if deep_slugs else " · 无"), ""]
+    exceptions = []
+    for p in ranked:
+        rendered = render_depth_exception(p.get("paper_summary") or {})
+        if rendered:
+            exceptions.append(f"- **{p['slug']}** — {rendered[0].replace('**深读例外**：', '')}")
+    if exceptions:
+        L += ["### 深度例外（需后续补全文）", ""] + exceptions + [""]
+    else:
+        L += ["**深度例外**：无。", ""]
 
     # 论文定位(模式①核心综合; 只引用 confirmed slug, 关系须带 evidence)
     if positioning:
@@ -713,16 +1208,22 @@ def main():
             seg = [f"### {header}"]
             if not rows:
                 return seg + ["_无_"]
-            seg += ["| slug | 方法 | 数据集 | 指标 | 值 | 证据/来源 |", "|---|---|---|---|---|---|"]
+            seg += ["| slug | 方法 | 数据集 | 指标 | 值 | 证据 | 来源 | 定位 |",
+                    "|---|---|---|---|---|---|---|---|"]
             for r in rows:
                 seg.append(f"| {r.get('slug','')} | {r.get('method','—')} | {r.get('dataset','—')} | "
-                           f"{r.get('metric','—')} | {r.get('value','—')} | {r.get('evidence') or r.get('source','—')} |")
+                           f"{r.get('metric','—')} | {r.get('value','—')} | {r.get('evidence','—')} | "
+                           f"{r.get('source','—')} | {r.get('locator','—')} |")
             return seg
         quant = [r for r in sota if r.get("kind") == "quantitative"]
-        qual = [r for r in sota if r.get("kind") != "quantitative"]
+        qual = [r for r in sota if r.get("kind") == "qualitative"]
+        invalid = [r for r in sota if r.get("kind") not in {"quantitative", "qualitative"}]
         L += sota_table(quant, "定量指标（只放原文真实数值，缺则不进表）")
         L += sota_table(qual, "定性能力证据（能力性论证，非严格指标）")
-        L.append("> 定量与定性分列；二者都须可追溯到原文，不猜。")
+        if invalid:
+            bad = "、".join(str(r.get("slug") or "?") for r in invalid)
+            L.append(f"> 输入错误：{bad} 的 kind 非法，未纳入对照表；checker 将拒绝交付。")
+        L.append("> 定量与定性分列；二者都须有 evidence 与 source，定量项还须给出原文 locator，不猜。")
     else:
         L.append("_未提供 SOTA 输入（指标须来自原文，缺则标 —，不得猜测）_")
 
@@ -733,24 +1234,27 @@ def main():
             bits.append("⚠撤稿")
         vt = t.get("venue_type")
         if vt and vt != "unknown":
-            label = {"preprint": "预印本(未评审)", "workshop": "workshop",
-                     "conference": "会议(评审)", "journal": "期刊(评审)"}.get(vt, vt)
+            label = {"preprint": "预印本(未评审)", "report": "技术报告(评审状态未定)",
+                     "workshop": "workshop", "conference": "会议(评审)",
+                     "journal": "期刊(评审)"}.get(vt, vt)
             bits.append(label)
         if t.get("citation_velocity") is not None:
             bits.append(f"~{t['citation_velocity']}/yr")
         return " · ".join(bits)
 
-    # 关键工作(卡片式)
-    L += ["", "## 关键工作（卡片式）"]
+    # 论文总览: 每篇可独立理解的精炼总结；完整审读在 papers/
+    L += ["", "## 论文总览（精炼总结）"]
     for p in ranked:
         codeflag = f"✓ code({(p.get('code_meta') or {}).get('source','?') if p['code_repo']!='none-found' else ''})" if p["code_repo"] != "none-found" else "无公开代码"
         tt = trust_tag(p)
         L += ["", f"### ▸ {p['slug']} — {p['title']}",
               f"{p['year']} · {p['venue'] or '(venue 缺)'} · cited {p['cited']} · {codeflag}"
-              + (f" · {tt}" if tt else ""),
-              "", f"> {summ_text(p)}"]
-        pl = prov_line(p)
+              + (f" · {tt}" if tt else ""), ""]
+        L += render_summary_report(p.get("paper_summary"))
+        L += ["", f"[查看 Keshav 三遍式详细总结](papers/{p['slug']}.md)"]
+        pl = summary_provenance(p.get("paper_summary"))
         if pl:
+            L.append("")
             L.append(f"_{pl}_")
         if p["code_repo"] != "none-found":
             L.append(f"代码: {p['code_repo']}")
@@ -812,10 +1316,10 @@ def main():
         for p in enr:
             L.append(f"- **{p['slug']}**: {humanize_enrich(p)}")
 
-    # 人工覆盖记录(导出修正, 可审计)
+    # 人工覆盖记录(元数据/导出修正, 可审计)
     ovs = [p for p in papers if p.get("override_meta")]
     if ovs:
-        L += ["", "## 人工覆盖记录（导出修正，可审计）"]
+        L += ["", "## 人工覆盖记录（元数据/导出修正，可审计）"]
         for p in ovs:
             m = p["override_meta"]
             L.append(f"- **{p['slug']}**: 命中 key `{m['matched_key']}` · 覆盖 {m['applied']} · 理由: {m['reason']}")
@@ -824,28 +1328,74 @@ def main():
     L += ["", "## 完整标题对照"]
     for p in papers:
         L.append(f"- **{p['slug']}**: {p['title']}")
-    open(os.path.join(a.out, "report.md"), "w", encoding="utf-8").write("\n".join(L) + "\n")
+    write_text(os.path.join(a.out, "report.md"), "\n".join(L) + "\n")
 
-    # 检索可复现报告(survey-grade): 库/检索式/日期/纳排/PRISMA 式计数
+    # 检索可复现报告: 依据 PRISMA-S/PRISMA 2020 保留 source/platform、
+    # 逐式日期、去重、全文获取、排除原因和补充检索；验证门结果单列，避免冒充筛选计数。
     if search_log is not None:
         cnt = search_log.get("counts", {}) or {}
+        db_labels = search_database_labels(search_log.get("databases", []))
         S = ["# 检索策略（可复现）", "",
              f"- 检索日期: {search_log.get('date', '(未填)')}",
-             f"- 检索库: {', '.join(search_log.get('databases', [])) or '(未填)'}", ""]
-        S += ["## 检索式", "| 库 | 概念簇 | 检索式 | 命中 |", "|---|---|---|---|"]
+             f"- 信息源与平台: {', '.join(db_labels) or '(未填)'}", ""]
+        S += ["## 检索式", "| 信息源 | 平台 | 概念簇 | 检索日期 | 检索式 | 命中 |",
+              "|---|---|---|---|---|---|"]
+        db_platforms = {
+            item.get("name"): item.get("platform")
+            for item in search_log.get("databases", []) if isinstance(item, dict) and item.get("name")
+        }
         for q in search_log.get("queries", []):
-            S.append(f"| {q.get('db','')} | {q.get('cluster','')} | `{q.get('string','')}` | {q.get('hits','—')} |")
+            db = q.get("db", "")
+            platform = q.get("platform") or db_platforms.get(db) or "(未填)"
+            query_date = q.get("date") or search_log.get("date") or "(未填)"
+            S.append("| " + " | ".join(markdown_cell(value) for value in (
+                db, platform, q.get("cluster", ""), query_date, q.get("string", ""), q.get("hits", "—")
+            )) + " |")
+        dedup = search_log.get("deduplication", {}) or {}
+        S += ["", "## 去重方法",
+              f"- 方法: {dedup.get('method', '(未填)')}",
+              f"- 软件/脚本: {dedup.get('software', '(未填)')}"]
         inc, exc = search_log.get("inclusion", []), search_log.get("exclusion", [])
         S += ["", "## 纳入标准"] + ([f"- {x}" for x in inc] or ["- (未填)"])
         S += ["", "## 排除标准"] + ([f"- {x}" for x in exc] or ["- (未填)"])
         S += ["", "## 文献流（PRISMA 式计数）",
               f"- 检索命中(去重前): {cnt.get('found', '(未填)')}",
               f"- 去重后: {cnt.get('after_dedup', '(未填)')}",
+              f"- 标题/摘要筛选: {cnt.get('screened', '(未填)')}",
+              f"- 题录筛选排除: {cnt.get('records_excluded', '(未填)')}",
+              f"- 寻求获取全文: {cnt.get('fulltext_sought', '(未填)')}",
+              f"- 全文未获取: {cnt.get('not_retrieved', '(未填)')}",
+              f"- 全文资格评估: {cnt.get('fulltext_assessed', '(未填)')}",
+              f"- 全文资格排除: {cnt.get('reports_excluded', '(未填)')}",
+              f"- 最终纳入: {cnt.get('included', '(未填)')}",
+              f"- 与产物 confirmed 对照: {len(papers)}"]
+        reasons = search_log.get("exclusion_reasons", []) or []
+        S += ["", "## 排除原因"]
+        if reasons:
+            S += ["| 原因 | 数量 |", "|---|---|"]
+            for item in reasons:
+                S.append(f"| {markdown_cell(item.get('reason', ''))} | {markdown_cell(item.get('count', '—'))} |")
+        elif cnt.get("reports_excluded") == 0:
+            S.append("- 无全文资格排除。")
+        else:
+            S.append("- (未提供分项计数)")
+        supplementary = search_log.get("supplementary_searches", []) or []
+        S += ["", "## 补充检索"]
+        if supplementary:
+            S += ["| 方法 | 起点/范围 | 日期 | 新增结果 |", "|---|---|---|---|"]
+            for item in supplementary:
+                S.append("| " + " | ".join(markdown_cell(value) for value in (
+                    item.get("method", ""), item.get("source") or item.get("seed", ""),
+                    item.get("date", ""), item.get("results", "—")
+                )) + " |")
+        else:
+            S.append("- 无；或未提供记录。")
+        S += ["", "## 验证门结果（存在性核验）",
               f"- 验证门 confirmed: {len(papers)}",
               f"- 验证门 needs-review: {nrev}",
               f"- 验证门 rejected(疑似不存在/编造): {nrej}",
-              "", "> 计数中的 confirmed/review/rejected 由 verdict.json 派生，与产物一致。"]
-        open(os.path.join(a.out, "search-strategy.md"), "w", encoding="utf-8").write("\n".join(S) + "\n")
+              "", "> confirmed/review/rejected 由 verdict.json 派生，只表示文献存在性核验结果，不等同于 PRISMA 筛选排除。"]
+        write_text(os.path.join(a.out, "search-strategy.md"), "\n".join(S) + "\n")
 
     # 默认空状态文件
     for tier, fn in (("review", "needs-review.md"), ("rejected", "rejected.md")):
@@ -856,7 +1406,7 @@ def main():
         for it in items:
             lines.append(f"- {it.get('title') or it.get('input_doi_unresolved') or it.get('unresolved_arxiv') or '?'}"
                          f" — {it.get('note') or it.get('reason') or ''}")
-        open(os.path.join(a.out, fn), "w", encoding="utf-8").write("\n".join(lines) + "\n")
+        write_text(os.path.join(a.out, fn), "\n".join(lines) + "\n")
     print(json.dumps({"confirmed": len(papers), "edges": len(edges),
                       "files": sorted(os.listdir(a.out))}, ensure_ascii=False))
 

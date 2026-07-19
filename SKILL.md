@@ -55,7 +55,7 @@ description: >-
 **Agent 编排**（prompt 在 `agents/`，用到才加载；可复用）：
 - `scout_agent` — 多角度检索，返回候选论文（只来自工具返回）
 - `citation_graph_agent` — 前向(谁引了它)/后向(它引了谁)扩展
-- `extractor_agent` — 逐篇抽方法/数据集/指标/venue/贡献 + **GitHub 代码仓库**，附原文证据
+- `extractor_agent` — 逐篇执行三遍式阅读，产 `summaries v2`（5Cs 初筛 → 主张/图表证据 → Reviewer 复核）并抽方法/数据集/指标/venue/贡献 + **GitHub 代码仓库**
 - 模式专属：`scope_agent`(②展概念簇) `taxonomy_agent`(②聚流派) `lineage_agent`(②谱系边) `completeness_critic`(②查漏) `relevance_filter_agent`(③相关性筛) `seed_parser`(④解析种子) `prune_rank_agent`(④排序分圈)
 - `positioning_agent` — 合成最近邻竞品 + 差异 + gap + 候选 baseline（模式①）
 - `verify_agent` — **调用 verify_citations.py**（不靠自己判断），分流 confirmed/review/rejected
@@ -79,10 +79,10 @@ build_outputs.py --verdict verdict.json --out <dir> \
   [--overrides manual_overrides.json] [--search-log search_log.json] \
   [--positioning positioning.json] [--circles circles.json] [--merge-corpus prev/corpus.json]
 ```
-模式专属输入：`--positioning`(模式①: 最近邻/gap/baseline/必引/RW骨架) · `--circles`(模式④: 核心/邻近/外围三圈) · `--merge-corpus`(模式③累积: 并入上次 corpus 不丢历史，report 出「本次新增 digest」) · `--search-log`(生成 search-strategy.md 检索可复现报告)。
-生成 `corpus.json`(canonical 记录) → 由它统一派生 `report.md`、`verified.bib`、`verified.ris`、`verified.csl.json`(Zotero/pandoc)、`verified.enw`(EndNote)、`needs-review.md`、`rejected.md`、`obsidian/`。身份(id/title/year)取自验证门，富化只补不覆盖；摘要按 OpenAlex→CrossRef→arXiv 兜底抓取(缺则标"摘要不可得")；citekey 转 ASCII、作者 ` and ` 分隔、空档也生成空态文件。输入侧 taxonomy/sota/seeds/code/overrides 缺省时报告明示"未提供"，不降级。`--overrides` 按 slug→doi→arxiv→id 命中，`bibtype` 只改导出类型不动源 `work_type`。
-**论文总结**：由 agent(extractor/positioning) **基于抓取到的真实摘要/全文**逐篇写总结，存 `summaries.json`(slug→中文总结)，经 `--summaries` 注入 report 的"论文总结"段；摘要不可得的篇目须如实标注、不编造。
-**交付前必跑校验门**：`scripts/check_outputs.py --verdict verdict.json --out <dir> [--mode landscape|positioning|seed|tracking]`，校验三档计数一致、year 无漂移、citekey ASCII、标题不截断、引用边不冒充谱系、撤稿已显式告警、trust 字段齐备等；`--mode` 额外校验该模式招牌产物（landscape 查 Taxonomy/SOTA/种子；positioning 查定位章节+slug 属 confirmed；seed 查同心圆；tracking 查 digest）；非 0 退出即不得交付。
+模式专属输入：`--positioning`(模式①: 最近邻/gap/baseline/必引/RW骨架) · `--circles`(模式④: 核心/邻近/外围三圈) · `--merge-corpus`(模式③累积: 并入上次 corpus 不丢历史，report 出「本次新增 digest」) · `--search-log`(生成 search-strategy.md 检索可复现报告)。`search_log.json` 至少记录来源及平台、逐条检索式与日期、纳排标准、去重方法/软件，以及检索、去重、题录筛选、全文获取、全文资格评估、最终纳入各阶段计数；全文排除原因须分项计数，补充引文追踪另记方法、起点、日期与结果数。存在性验证门的 confirmed/review/rejected 不得冒充筛选排除原因。
+`--out` 代表一个项目目录（推荐 `lit-scout-out/<project>/`）。生成 `project.json` + `corpus.json`(canonical 记录) → 由它们统一派生 `report.md`、`papers/_index.md`、`papers/<slug>.md`、`verified.bib`、`verified.ris`、`verified.csl.json`(Zotero/pandoc)、`verified.enw`(EndNote)、`needs-review.md`、`rejected.md`、`obsidian/`。身份(id/title/year)取自验证门，富化只补不覆盖；摘要按 OpenAlex→CrossRef→arXiv 兜底抓取(缺则标"摘要不可得")；citekey 转 ASCII、作者 ` and ` 分隔、空档也生成空态文件。输入侧 taxonomy/sota/seeds/code/overrides 缺省时报告明示"未提供"，不降级。`--overrides` 按 slug→doi→arxiv→id 命中，`bibtype` 只改导出类型不动源 `work_type`。
+**论文总结**：按 `references/paper-reading.md` 产 `summaries v2` 的双层内容。`overview` 是项目总览专用的自足总述：220-600 中文字符，明确问题、方法、主要结果和证据边界，另给 1-3 个核心要点与深读价值；它进入 `report.md`，不能退化成一句 TL;DR。完整 Keshav 三遍式骨架进入 `papers/<slug>.md`：第一遍做 5Cs 与 `stop/pass2/pass3` 决策；第二遍给主张-证据-定位并按学科审图表/证明/系统评测/检索范围；第三遍只在已读全文时做 Reviewer 复核、假设和复现判断。候选池允许第一遍后淘汰；进入正式 `confirmed` 交付的论文必须至少 `pass2`，核心/必读/当前 SOTA/直接竞品必须 `pass3`。原文确实不可得时才允许降低深度，并填写 `depth_exception`（目标深度、标准原因码、具体原因、尝试过的来源、最后尝试日期）；不得拿摘要或推测冒充精读。详读正文约 180-350 / 600-1200 / 1000-2000 中文字符；证据不足就如实记录例外，禁止注水。旧 v2 缺 `overview` 时从已有字段保守合成并 WARN；旧版单行摘要也可兼容读取并显式标记，但都不作为新产出格式。
+**交付前必跑校验门**：`scripts/check_outputs.py --verdict verdict.json --out <dir> [--mode landscape|positioning|seed|tracking]`，校验项目清单、每篇总览与详读笔记、双向链接、三档计数一致、year 无漂移、citekey ASCII、标题不截断、引用边不冒充谱系、撤稿已显式告警、trust 字段齐备等；正式调研模式 `landscape|positioning|seed` 要求每篇均为结构化 `summaries v2`，并执行普通论文 `pass2`、核心论文 `pass3` 的深度门；低于门槛且无有效 `depth_exception` 直接 FAIL，有效例外 WARN 并进入报告的“阅读覆盖与证据缺口”。旧版单段摘要或 metadata 回退同样 FAIL；`tracking` 可保留历史记录但会 WARN。`--mode` 还会校验该模式招牌产物（landscape 查 Taxonomy/SOTA/种子；positioning 查定位章节+slug 属 confirmed；seed 查同心圆；tracking 查 digest）；非 0 退出即不得交付。
 **输出人设（去 AI 味）**（见 `references/voice.md`）：报告里的散文（总结/gap/定位/流派思路/Related Work）由 agent 写，统一走"同领域资深同门"人设 + 两种语域（**笔记体**默认进 report.md；**投稿体**可选进 `survey-draft.md`，能直接粘进综述/论文，只引 verified.bib 的 citekey）。写散文前 agent 先读 voice.md；风格只改"怎么说"，事实仍守 0 幻觉。`scripts/check_voice.py` 扫 AI 套话（WARN）并硬校验 survey 草稿的行内引用（`\cite{}` 或 `[citekey]` 两种格式，跳过代码块内的格式说明）必须命中 verified.bib（未核引用即 FAIL）；check_outputs 末尾自动调它。
 
 **OS 针对性输出**（见 `references/output-templates.md`）：写文件前判定 OS；**Windows 强制 UTF-8（无 BOM）、脚本用 `python` 且 stdin/stdout reconfigure utf-8**，绝不依赖系统默认编码（否则中文/管道写坏）。
@@ -91,11 +91,11 @@ build_outputs.py --verdict verdict.json --out <dir> \
 
 ## 通用流程骨架（各模式在此之上特化）
 
-1. **圈定**：把模糊问题 → 可检索概念簇 + 同义词 + 关键作者/团队；与用户确认范围/年限/venue 偏好（按 `references/intake.md` 接需求；**领域模糊时先侦察、摆子方向菜单让用户逐级收敛**，而非空问范围）。记检索式/库/日期入 search-log（可复现）。
+1. **圈定**：把模糊问题 → 可检索概念簇 + 同义词 + 关键作者/团队；与用户确认范围/年限/venue 偏好（按 `references/intake.md` 接需求；**领域模糊时先侦察、摆子方向菜单让用户逐级收敛**，而非空问范围）。按 `references/output-templates.md` 记来源/平台、完整检索式、日期、命中数和纳排标准入 search-log；不完整日志不得标“可复现”。
 2. **扫**：派 `scout_agent`（多角度/多源，必要时并行），候选只来自工具返回。**覆盖领域核心、不偏科**：按时间分段（奠基/里程碑/近期 SOTA）+ 按引用中心度（OpenAlex cited_by 降序抓高被引核心，无论年份）两路并取，别只调研老文章或只调研新文章。
 3. **去重**：候选过 `scripts/dedup.py`（DOI 主键 + 标题作者兜底 + 预印本↔出版归并），消跨源重复再往下。
 4. **扩**（按模式）：`citation_graph_agent` 前后向滚雪球（扩出的候选再过去重）。
-5. **抽**：`extractor_agent` 逐篇结构化 + 取证据。
+5. **抽**：`extractor_agent` 先对候选做第一遍筛选；淘汰项可停在 `pass1`，拟进入正式 `confirmed` 集合的论文补到 `pass2`，核心/必读/SOTA/直接竞品补到 `pass3`，输出 `summaries v2` + 逐条证据定位。全文确实不可得时保留 `depth_exception` 审计记录，不以摘要伪装精读。
 6. **核**：`verify_agent` → `verify_citations.py` 三档（带缓存）；review 灰区交 `adjudicate_agent` 扒原文裁决。
 7. **合**：按模式产物模板合成（**只用 confirmed**）；模式①/④ 综合结果写 positioning/circles JSON。
 8. **交付**：`build_outputs.py` 生成全部产物（含 trust 可信度层、search-strategy）→ `check_outputs.py --mode <模式>` 校验通过 → 才向用户报告三档计数 + needs-review 清单 + 撤稿/预印本告警。校验失败先修，不交付。

@@ -6,7 +6,7 @@
   2) survey-draft.md 的 \\cite 解析(硬, 影响退出码): 草稿里每个 \\cite{key} 必须命中 verified.bib,
      否则 FAIL——综述/论文里绝不能出现没核过的引用(0 幻觉在写作侧的延伸)。
 
-独立用:  python check_voice.py --out <dir> [--summaries summaries.json]
+独立用:  python check_voice.py --out <dir> [--summaries summaries-v2-or-legacy.json]
 也被 check_outputs.py import 复用(scan_ai_tells / extract_cites / bib_citekeys)。
 退出码: survey \\cite 有未解析 -> 1; 否则 0(AI 味仅 WARN)。
 """
@@ -39,6 +39,11 @@ PATTERNS = [
     (r"为[^，。\n]{0,20}提供[^，。\n]{0,12}(支持|支撑|基础)", "空泛因果『为…提供…支撑』"),
 ]
 HEDGES = ["可能", "也许", "或许", "大概", "似乎", "在一定程度上", "某种程度上", "或多或少"]
+SUMMARY_PROSE_KEYS = {
+    "summary", "category", "context", "correctness", "contributions", "clarity", "gist", "importance",
+    "relevance", "reason", "method", "claim", "experiment", "control", "finding", "text", "questions",
+    "reviewer_questions", "next_steps", "role",
+}
 
 
 def scan_ai_tells(text, where=""):
@@ -63,6 +68,26 @@ def scan_ai_tells(text, where=""):
     if len(text) >= 120 and hedge_n / max(1, len(text)) > 0.015:
         warns.append({"where": where, "kind": "过度对冲", "hit": f"hedge 词 {hedge_n} 个/{len(text)} 字", "count": hedge_n})
     return warns
+
+
+def summary_prose(record):
+    """抽取摘要中的分析性散文；故意跳过 evidence/source/locator 等原文或元数据。"""
+    if isinstance(record, str):
+        return record
+    chunks = []
+
+    def walk(value, key=""):
+        if isinstance(value, dict):
+            for child_key, child in value.items():
+                walk(child, child_key)
+        elif isinstance(value, list):
+            for child in value:
+                walk(child, key)
+        elif isinstance(value, str) and key in SUMMARY_PROSE_KEYS:
+            chunks.append(value)
+
+    walk(record)
+    return "\n".join(chunks)
 
 
 def bib_citekeys(bib_text):
@@ -97,7 +122,10 @@ def check_survey_cites(survey_text, citekeys):
 
 
 def _read(path):
-    return open(path, encoding="utf-8").read() if os.path.exists(path) else ""
+    if not os.path.exists(path):
+        return ""
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
 
 
 def main():
@@ -107,7 +135,7 @@ def main():
         pass
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
-    ap.add_argument("--summaries", help="可选 summaries.json, 一并扫 AI 味")
+    ap.add_argument("--summaries", help="可选 summaries v2/legacy JSON；只扫描分析正文，不扫描引用 evidence")
     a = ap.parse_args()
     O = a.out
     warns, fails = [], []
@@ -117,8 +145,7 @@ def main():
     if a.summaries and os.path.exists(a.summaries):
         sj = json.loads(_read(a.summaries) or "{}")
         for slug, v in sj.items():
-            txt = v.get("summary", "") if isinstance(v, dict) else (v if isinstance(v, str) else "")
-            warns += scan_ai_tells(txt, f"summaries[{slug}]")
+            warns += scan_ai_tells(summary_prose(v), f"summaries[{slug}]")
 
     survey_path = os.path.join(O, "survey-draft.md")
     if os.path.exists(survey_path):

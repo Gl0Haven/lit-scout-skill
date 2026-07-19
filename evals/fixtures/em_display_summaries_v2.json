@@ -1,0 +1,809 @@
+{
+  "DeepTEMPEST2024": {
+    "schema_version": 2,
+    "read_depth": "pass3",
+    "source_scope": "fulltext+artifacts",
+    "source_url_or_id": "https://arxiv.org/pdf/2407.09717.pdf",
+    "overview": {
+      "summary": "Deep-TEMPEST 研究如何从 HDMI 设备的无意电磁辐射中恢复屏幕内容。作者先建立数字视频链路、接收机带宽与泄漏图像之间的信号模型，再把接收到的复数 I/Q 帧交给 DRUNet，由网络完成噪声抑制和灰度图像反演。训练集同时包含仿真样本和 1000 余组真实采集，主测试以 Tesseract 字符错误率衡量可读性；完整模型在真实测试集上达到 35.3% CER，而 gr-tempest 幅度图基线为 92.2%，说明学习式逆映射显著提升了文本恢复。论文也展示少量真实样本微调、跨分辨率与未见字体结果，但主要证据仍集中于单一显示器和采集配置，因此更适合作为当前直接竞品和实验基线，而不是普遍攻击能力的终局结论。",
+      "key_points": [
+        "把 HDMI 电磁泄漏明确建模为从复数 I/Q 接收帧到屏幕灰度图像的逆问题。",
+        "真实测试中完整模型 CER 为 35.3%，gr-tempest 幅度图基线为 92.2%；5%-100% 真实数据微调可把 CER 从 39.0% 降到 29.8%。",
+        "开放代码和真实采集数据，但跨设备、跨链路与独立复现证据仍不足。"
+      ],
+      "read_for": "直接了解当前 HDMI 电磁图像重建的完整技术链、可复用基线、评价协议，以及下一步实验必须补齐的跨设备泛化证据。"
+    },
+    "pass1": {
+      "category": "系统安全与学习式逆问题实证论文，兼含信号建模、数据构建和攻击评测。",
+      "context": "数字 HDMI 使用编码和高数据率，传统对模拟 VGA 有效的直接 AM 解调难以得到可读画面；论文沿 TEMPEST 显示泄漏路线，把接收信号恢复改写为监督图像复原。",
+      "correctness": "摘要、方法、数据划分和主表给出的主张能够互相对应，CER 也明确说明由 Tesseract 计算；不过第一遍即可看到实验对象和采集条件较集中，不能把单配置结果外推为任意 HDMI 设备上的攻击成功率。",
+      "contributions": [
+        "给出 HDMI 泄漏信号、接收带宽与图像形成之间的可操作模型，并据此选择调谐和预处理流程。",
+        "使用接收帧的 I/Q 双通道训练 DRUNet，联合仿真与真实采集数据恢复屏幕图像。",
+        "开放 GNU Radio 实现和数据，并用 CER、微调比例、分辨率及字体变化评估攻击。"
+      ],
+      "clarity": "问题、攻击链、数据组成和主指标较清楚，关键网络与主结果都有图表；但部分泛化结论主要依赖示例图，读者需要回到表格区分系统性结果和个案展示。",
+      "gist": "论文把 HDMI 电磁窃听从传统幅度图增强转成复数接收信号到屏幕图像的学习式逆映射，在一套受控采集协议上大幅降低 OCR CER，并探索少样本适配与简单防御；其最强证据是同配置真实测试，最弱环节是跨设备和跨环境外推。",
+      "importance": "这是本项目最直接的方法竞品：它同时规定了信号前端、训练数据、重建网络和 OCR 评价，可用于判断后续方法究竟改进了哪一环。",
+      "relevance": "与 EM 侧信道屏幕重建主题完全重合，应作为实现复现、指标对齐和 related work 定位的首要论文。",
+      "decision": "pass3",
+      "reason": "直接竞品且有全文、代码和数据入口；需要越过结果摘要，核对数据划分、比较公平性、泛化边界和复现条件。"
+    },
+    "pass2": {
+      "method": "攻击者用 SDR 在显示链路谐波附近采集信号，经改造的 gr-tempest 找到视频时序并形成帧；作者用 Hough 相关步骤校正水平偏移，将复数 I/Q 分成两个输入通道，以 DRUNet 输出灰度屏幕图像。数据共 3491 对，其中 2189 对为仿真，1302 对为真实采集；论文分别训练基础模型、纯真实模型并做真实数据比例微调。评价以 Tesseract OCR 的字符错误率为主，同时给出图像示例、运行时间、未见字体和分辨率变化结果。",
+      "claims": [
+        {
+          "claim": "学习式复数信号反演显著优于传统 gr-tempest 幅度图。",
+          "evidence": "真实测试中 Pure complex、magnitude-only 和 gr-tempest 的 CER 分别为 35.3%、43.6% 和 92.2%。",
+          "locator": "Table 1, Real evaluation"
+        },
+        {
+          "claim": "少量真实数据可以有效适配由仿真数据预训练的模型。",
+          "evidence": "使用 5%、10%、20%、50%、100% 真实训练数据微调时，CER 依次为 39.0%、35.0%、33.3%、31.4%、29.8%。",
+          "locator": "Table 2, Fine-tuning results"
+        },
+        {
+          "claim": "输入保留相位信息有实质价值。",
+          "evidence": "Pure complex 的 CER 为 35.3%，仅幅度输入为 43.6%。",
+          "locator": "Table 1, Pure models"
+        },
+        {
+          "claim": "系统具备有限的分布外适应能力，但不是零代价泛化。",
+          "evidence": "未见字体使 CER 从约 30% 升到 48.7%，再用 500 个样本训练 10 个 epoch 后降到 29.8%；1280x720 示例的 CER 约为 50%。",
+          "locator": "Generalization experiments, unseen fonts and resolutions"
+        }
+      ],
+      "figure_status": "reviewed",
+      "figures": [
+        {
+          "locator": "Figure 6",
+          "experiment": "展示 DRUNet 如何接收 I/Q 双通道泄漏帧并输出灰度屏幕图像。",
+          "control": "结构图本身无数值对照；其作用是明确与只使用幅度图的输入差异。",
+          "finding": "网络直接利用复数接收信息，不要求先把信号解释成肉眼可读图像。",
+          "assessment": "supports",
+          "evidence": "Figure 6 labels the I and Q channels as network input and a grayscale reconstruction as output."
+        },
+        {
+          "locator": "Table 1",
+          "experiment": "在仿真和真实测试集上比较基础模型、纯真实模型、复数输入、幅度输入与 gr-tempest。",
+          "control": "传统 gr-tempest 幅度重建和相同网络的 magnitude-only 变体。",
+          "finding": "复数输入在真实测试上优于幅度输入，并远好于传统前端输出；仿真到真实仍存在明显域差。",
+          "assessment": "supports",
+          "evidence": "Real-set CER: 35.3 for Pure complex, 43.6 for magnitude-only, 92.2 for gr-tempest."
+        },
+        {
+          "locator": "Table 2",
+          "experiment": "改变用于微调的真实样本比例，观察 CER 随监督量变化。",
+          "control": "相同预训练模型与测试协议，仅改变真实微调数据比例。",
+          "finding": "从 5% 增加到 100% 时 CER 单调下降，但 5%-20% 已获得主要收益。",
+          "assessment": "supports",
+          "evidence": "CER decreases from 39.0 to 29.8 as real-data fraction rises from 5% to 100%."
+        }
+      ],
+      "limitations": {
+        "status": "inferred",
+        "items": [
+          {
+            "text": "主结果集中在一套显示分辨率、显示设备和接收链配置，无法分离设备差异、环境差异与链路差异各自造成的域偏移。",
+            "basis": "analyst_inferred",
+            "evidence": "The main acquisition protocol uses 1600x900 at 60 Hz and a selected harmonic near 324 MHz; cross-device tables are absent.",
+            "locator": "Experimental setup and dataset sections"
+          },
+          {
+            "text": "以单一 OCR 引擎的 CER 为核心指标，可能同时受重建质量、字体和 OCR 模型偏差影响。",
+            "basis": "analyst_inferred",
+            "evidence": "Tesseract is used to calculate CER throughout the quantitative evaluation.",
+            "locator": "Evaluation metric section"
+          },
+          {
+            "text": "跨分辨率、谐波与防御效果多以少量示例呈现，尚不足以估计真实攻击成功率分布。",
+            "basis": "analyst_inferred",
+            "evidence": "The generalization and countermeasure sections emphasize selected reconstructions rather than multi-device aggregate confidence intervals.",
+            "locator": "Generalization and countermeasures sections"
+          }
+        ]
+      },
+      "questions": [
+        "训练、验证、测试中的屏幕文本模板、字体和内容生成过程是否完全隔离，是否存在内容级近重复泄漏？",
+        "在不同显示器、显卡、线缆、SDR、距离和环境同时变化时，性能下降主要由哪一因素驱动？",
+        "若改用不依赖 OCR 的图像指标或多个 OCR 引擎，方法排序是否保持一致？"
+      ]
+    },
+    "pass3": {
+      "assumptions": [
+        {
+          "text": "攻击者能够找到稳定的泄漏频带、视频时序和足够长的帧对齐窗口。",
+          "basis": "explicit",
+          "evidence": "The pipeline tunes to a selected harmonic and applies synchronization and recentering before inference.",
+          "locator": "Signal analysis and preprocessing sections"
+        },
+        {
+          "text": "训练分布中的显示链与部署目标足够接近，使仿真预训练和少量真实微调能够覆盖域差。",
+          "basis": "implicit",
+          "evidence": "Performance degrades for unseen fonts and resolution, then improves after target-like fine-tuning.",
+          "locator": "Generalization and fine-tuning experiments"
+        },
+        {
+          "text": "Tesseract CER 可以稳定代表人类可读性和敏感信息泄漏风险。",
+          "basis": "analyst_inferred",
+          "evidence": "The quantitative ranking is primarily based on one OCR engine, while human-readability evaluation is not separately reported.",
+          "locator": "Evaluation protocol"
+        },
+        {
+          "text": "随机划分后的样本在内容、采集会话和设备层面足够独立。",
+          "basis": "analyst_inferred",
+          "evidence": "The paper reports sample counts and splits, but the main result does not provide a device-held-out or session-held-out table.",
+          "locator": "Dataset split and Table 1"
+        }
+      ],
+      "reviewer_questions": [
+        "请给出按采集会话、设备、线缆和文本模板分组的去重与划分规则；若以会话或设备为单位重新留出，Table 1 的 CER 是否仍成立？",
+        "比较 gr-tempest 时，各方法是否使用相同中心频率、带宽、同步、帧平均和后处理预算？需要一张逐步骤消融表排除前处理优势。",
+        "请报告 CER 的样本分布、置信区间和多 OCR 引擎结果，并增加人类盲评或任务级安全码读取率，以证明结论不依赖 Tesseract。",
+        "未见分辨率、字体和谐波实验目前样本量有限；能否在多个目标设备上预注册组合变化，并报告失败比例而非只展示代表性图像？",
+        "论文提出高斯噪声和水平渐变防御，但是否考虑显示质量、可感知性、不同内容和攻击者再训练后的自适应绕过？"
+      ],
+      "reproduction": {
+        "status": "artifact_available",
+        "evidence": "论文给出 https://github.com/emidan19/deep-tempest，并声明开放 GNU Radio 实现和数据；本轮仅确认入口存在，未安装依赖、运行代码或复算 Table 1/2。"
+      },
+      "next_steps": [
+        "先按设备、采集会话和内容模板建立严格分组划分，复算 gr-tempest、magnitude-only 与 complex 三条基线及置信区间。",
+        "设计显示器、显卡、线缆、SDR、距离和环境的因子实验，建立跨设备零样本、少样本适配和同设备上限三类互不混淆的协议。",
+        "补充 SSIM/LPIPS、多个 OCR 引擎、任务级字符串恢复率与人类盲评，分析指标对结论排序的敏感性。",
+        "把防御评估改成自适应攻击：在噪声或渐变存在时重新训练攻击模型，同时量化屏幕可用性和性能成本。"
+      ]
+    },
+    "positioning": {
+      "role": "当前SOTA/直接竞品",
+      "reason": "它与项目共享 HDMI 电磁采集、图像重建和 OCR 评价主线，并提供当前最完整的学习式攻击基线。"
+    },
+    "external_context": []
+  },
+  "ScreenGleaning2021": {
+    "schema_version": 2,
+    "read_depth": "pass3",
+    "source_scope": "fulltext",
+    "source_url_or_id": "https://www.ndss-symposium.org/wp-content/uploads/ndss2021_4B-2_23021_paper.pdf",
+    "overview": {
+      "summary": "Screen Gleaning 把显示电磁窃听扩展到手机：攻击者用天线和 SDR 接收手机内部显示链路泄漏，把时域信号排列成灰度“emage”，再用卷积网络识别屏幕上的安全码。论文不要求重建肉眼清晰的完整截图，而是直接优化敏感信息分类；同一会话内的最高平均准确率为 86.5%，跨会话聚合训练后可到 90.9%，但跨设备与复杂杂志页面任务明显更弱。作者还提出由设备、距离、环境等维度构成的测试床和攻击者模型。它证明了任务导向解码的现实风险，但证据仅覆盖少量手机、近距离受控采集和特定屏幕内容，尚不能等价为任意手机屏幕的通用读取。",
+      "key_points": [
+        "核心创新不是恢复漂亮截图，而是从难以肉眼解释的 emage 中直接分类安全码。",
+        "会话内和多会话训练可达到较高准确率，但跨设备、杂志页和距离变化暴露明显域偏移。",
+        "五维攻击者模型适合转化为后续标准化威胁模型和测试矩阵。"
+      ],
+      "read_for": "理解移动显示链泄漏的任务导向攻击范式，并据其会话、设备和距离实验设计更严格的泛化评测。"
+    },
+    "pass1": {
+      "category": "移动设备电磁侧信道攻击与深度学习分类的系统安全实证论文。",
+      "context": "此前 TEMPEST 研究主要围绕 CRT、VGA 或桌面显示链；手机屏幕内部高速链路也会辐射，但恢复图像通常难以由人直接阅读。",
+      "correctness": "论文把采集、emage 形成、分类任务和测试会话分开描述，并报告多组准确率；第一遍即可确认攻击可行，但测试对象只有少量手机，结果高度依赖会话和任务，不能外推到所有移动设备。",
+      "contributions": [
+        "定义 screen gleaning 攻击并展示无视觉视线下读取手机安全码。",
+        "用 CNN 从不可直接阅读的电磁图像中完成任务级分类。",
+        "提出包含设备、距离、环境等因素的测试床与攻击者模型，并讨论对策。"
+      ],
+      "clarity": "威胁、采集链和主要实验较清楚，表格展示不同会话和设备差异；部分设置与样本形成细节需要结合全文多处才能重建。",
+      "gist": "论文用 SDR 将手机显示泄漏重排为 emage，再以 CNN 直接识别安全码；受控会话中准确率较高，但设备、会话、内容和距离变化造成明显下降，因此贡献是证明任务级攻击和提出评测框架，而非完成通用截图重建。",
+      "importance": "它是从桌面显示泄漏走向移动设备、从图像可视化走向敏感任务解码的关键里程碑。",
+      "relevance": "可作为 Deep-TEMPEST 之前的重要直接工作，用来比较分类式攻击与完整图像反演两种目标。",
+      "decision": "pass3",
+      "reason": "与主题高度相关且拥有跨会话、跨设备和距离实验，适合深查威胁模型、数据划分和泛化证据。"
+    },
+    "pass2": {
+      "method": "攻击者在手机附近放置天线，用 SDR 采集显示更新产生的电磁波形；根据显示时序把连续样本排列成二维 emage。由于这些图像通常无法由人直接辨认，作者训练 CNN 预测安全码或页面类别。实验围绕 iPhone 6 和 Honor 6X 等设备组织多个采集会话，每个会话包含重复显示的安全码或页面，并比较单会话、多会话、噪声、距离和跨设备训练。论文还把攻击能力拆成设备知识、距离、环境等维度，试图让后续工作在统一威胁模型下比较。",
+      "claims": [
+        {
+          "claim": "机器学习能够从肉眼难读的 emage 中恢复任务级敏感信息。",
+          "evidence": "摘要和安全码实验均报告 CNN 可识别屏幕安全码，同一会话最高平均准确率为 86.5%。",
+          "locator": "Abstract and security-code experiments"
+        },
+        {
+          "claim": "增加跨会话训练数据可以缓解会话漂移。",
+          "evidence": "跨会话 Training 4 设置的平均准确率达到 90.9%。",
+          "locator": "Cross-session experiment, Training 4"
+        },
+        {
+          "claim": "攻击性能对设备和显示内容敏感。",
+          "evidence": "Table VI 中 iPhone 6-B 跨设备为 61.54%；杂志页任务在 iPhone 6-A 与 Honor 6X 上分别为 14.38% 和 65.79%。",
+          "locator": "Table VI"
+        },
+        {
+          "claim": "物理距离是关键攻击约束。",
+          "evidence": "杂志实验观察到信号随距离快速衰减，并以近似 r^-5 描述测得趋势。",
+          "locator": "Distance experiment"
+        }
+      ],
+      "figure_status": "reviewed",
+      "figures": [
+        {
+          "locator": "Attack pipeline figure",
+          "experiment": "从手机显示内容、天线与 SDR 采集到 emage 和分类器输出展示完整攻击链。",
+          "control": "流程图无定量对照，后续实验以不同训练会话、设备和内容作为对照。",
+          "finding": "攻击器绕过人眼可读性，直接让模型从泄漏表征预测屏幕信息。",
+          "assessment": "supports",
+          "evidence": "The pipeline maps captured electromagnetic traces to an emage and then to a classifier output."
+        },
+        {
+          "locator": "Table VI",
+          "experiment": "比较网格、安全码、杂志页面、噪声和跨设备等场景的分类准确率。",
+          "control": "同一网络框架下改变设备与数据场景。",
+          "finding": "简单网格任务较高，复杂页面和跨设备性能波动大，说明模型强依赖采集域。",
+          "assessment": "supports",
+          "evidence": "Reported accuracies range from 14.38% on one magazine task to 94.38% on an Honor 6X grid task."
+        },
+        {
+          "locator": "Cross-session training table",
+          "experiment": "逐步增加训练会话并在留出会话上测试。",
+          "control": "单会话训练与多会话聚合训练。",
+          "finding": "覆盖更多会话通常提升留出会话准确率，显示会话多样性比简单增加同会话样本更关键。",
+          "assessment": "supports",
+          "evidence": "The reported Training 4 configuration reaches 90.9% average accuracy across target sessions."
+        }
+      ],
+      "limitations": {
+        "status": "reported",
+        "items": [
+          {
+            "text": "攻击通常需要靠近目标，距离增加会迅速削弱信号；更远距离可能依赖更强天线和接收设备。",
+            "basis": "author_stated",
+            "evidence": "The paper reports strong distance sensitivity and discusses more capable equipment for longer range.",
+            "locator": "Distance experiment and discussion"
+          },
+          {
+            "text": "设备覆盖有限，OLED 只做了初步观察，无法据此确认不同显示技术的普遍风险。",
+            "basis": "author_stated",
+            "evidence": "The evaluation focuses on a small phone set and labels the Samsung OLED observation preliminary.",
+            "locator": "Device experiments and OLED discussion"
+          },
+          {
+            "text": "分类成功不等于恢复任意屏幕内容，当前任务依赖预定义安全码或页面类别。",
+            "basis": "analyst_inferred",
+            "evidence": "The model outputs class labels for selected tasks rather than a general pixel-accurate screen reconstruction.",
+            "locator": "Task definition and classifier output"
+          }
+        ]
+      },
+      "questions": [
+        "训练与测试会话之间是否共享相同安全码模板、位置和重复采集，可能使模型依赖版式而非字符？",
+        "多会话训练收益来自更广的物理域覆盖，还是仅来自更多样本量？",
+        "若攻击者事先不知道设备型号、分辨率和显示时序，自动搜索成本和成功率是多少？"
+      ]
+    },
+    "pass3": {
+      "assumptions": [
+        {
+          "text": "攻击者可以在足够近的距离布置天线，并在目标显示期间连续采样。",
+          "basis": "explicit",
+          "evidence": "The experimental setup places the receive antenna near the handset and evaluates distance as a limiting factor.",
+          "locator": "Testbed and distance sections"
+        },
+        {
+          "text": "目标任务的屏幕布局、类别集合或训练样本可以预先获得。",
+          "basis": "implicit",
+          "evidence": "Supervised classifiers are trained on labeled security-code or page classes under known display layouts.",
+          "locator": "Dataset and classifier sections"
+        },
+        {
+          "text": "会话变化能够用有限数量的历史会话代表。",
+          "basis": "analyst_inferred",
+          "evidence": "Cross-session performance improves after aggregating observed sessions, but unseen environmental factors are not exhaustively sampled.",
+          "locator": "Cross-session experiments"
+        },
+        {
+          "text": "分类准确率足以代表现实泄漏危害。",
+          "basis": "analyst_inferred",
+          "evidence": "The security conclusion is linked to class prediction, while false-positive cost and end-to-end attack prevalence are not separately modeled.",
+          "locator": "Security-code evaluation"
+        }
+      ],
+      "reviewer_questions": [
+        "请按物理采集会话而非单个 emage 划分训练、验证和测试，并说明重复显示同一安全码时是否有近重复样本跨集合。",
+        "跨设备实验中，设备型号变化同时改变了链路、分辨率和发射强度；能否用因子设计分离这些混杂变量？",
+        "需要随机猜测、模板匹配、传统特征模型和相同参数量 CNN 的完整基线，并报告每类准确率、置信区间与校准误差。",
+        "真实攻击者不知道起始相位和显示时序时，自动同步失败应计入端到端成功率，而不是只评价已对齐 emage。",
+        "杂志页面上的极低与较高结果差异很大；哪些版式、颜色和刷新模式导致失败，能否形成可预测的攻击边界？"
+      ],
+      "reproduction": {
+        "status": "not_assessed",
+        "evidence": ""
+      },
+      "next_steps": [
+        "建立按会话、设备和环境三层分组的数据协议，分别报告同会话、跨会话、跨设备和全组合留出结果。",
+        "把同步搜索、信号检测、emage 形成和分类串成端到端评测，统计每一阶段失败率和攻击时间。",
+        "从封闭类别分类扩展到字符序列识别或图像重建，并比较任务专用模型与通用恢复模型的样本效率。",
+        "针对距离衰减和设备变化设计自适应采集与域适配，同时报告更强硬件带来的成本和现实可部署性。"
+      ]
+    },
+    "positioning": {
+      "role": "里程碑/直接竞品",
+      "reason": "它首次系统展示手机显示泄漏的深度学习任务解码，并提供了会话、设备和距离维度的攻击评测框架。"
+    },
+    "external_context": []
+  },
+  "PlugPlay2022": {
+    "schema_version": 2,
+    "read_depth": "pass2",
+    "source_scope": "fulltext",
+    "source_url_or_id": "https://doi.org/10.1109/TPAMI.2021.3088914",
+    "overview": {
+      "summary": "DPIR 研究如何把深度去噪器作为可复用图像先验，嵌入基于半二次分裂的模型优化过程。其核心 DRUNet 接收退化图像和噪声水平图，以 U-Net 多尺度结构结合残差块，一个模型覆盖较宽噪声范围；同一去噪先验随后用于去模糊、超分辨率和去马赛克。论文不仅比较最终 PSNR，还分析参数、迭代中间结果、收敛现象和网络偏置。对本项目而言，它不是电磁攻击论文，而是 Deep-TEMPEST 所采用重建骨架和“物理模型+学习先验”思路的方法基座；需要借鉴网络和优化机制，但不能把自然图像复原基准上的优势直接当作电磁域有效性证据。",
+      "key_points": [
+        "DRUNet 用噪声水平图条件化一个 U-Net/ResNet 混合去噪器，覆盖多噪声强度。",
+        "通过 HQS 将同一深度去噪先验用于去模糊、超分和去马赛克，并分析迭代行为。",
+        "自然图像复原结果证明先验通用性，不证明其在复数电磁观测和跨设备域偏移上的最优性。"
+      ],
+      "read_for": "理解 Deep-TEMPEST 采用 DRUNet 的结构来源、噪声条件化方式和 PnP 设计边界，确定哪些组件可继承、哪些必须在电磁域重新验证。"
+    },
+    "pass1": {
+      "category": "图像复原、深度去噪先验与模型驱动优化论文。",
+      "context": "Plug-and-play 方法可把去噪器当作隐式先验求解多种逆问题，但既有深度去噪器的容量、灵活性和噪声覆盖限制了最终性能。",
+      "correctness": "论文在多个标准数据集和三类复原任务上给出表格、消融和运行代价；主张与实验范围一致，但结果来自自然图像合成退化，不能不经验证地外推到电磁泄漏分布。",
+      "contributions": [
+        "提出由噪声水平图控制、结合 U-Net 与残差块的 DRUNet 去噪器。",
+        "把 DRUNet 插入 HQS 迭代，统一处理去模糊、超分辨率和去马赛克。",
+        "系统分析参数、偏置、中间结果、经验收敛、消融和计算成本。"
+      ],
+      "clarity": "算法流程、网络结构、任务设置和表格较完整，适合复用；收敛主要是经验分析，理论保证不是论文核心。",
+      "gist": "论文训练一个噪声条件化 DRUNet，并把它作为 HQS 的模块化先验，在多种自然图像逆问题中取得强结果；其价值是提供通用复原骨架和设计经验，边界是退化模型与电磁观测并不相同。",
+      "importance": "它解释了为何后续电磁图像恢复会选用 DRUNet，也提供了输入表示、偏置和多尺度结构的可检验设计点。",
+      "relevance": "属于方法基座而非安全竞品；应读到第二遍以避免只按名字移植网络。",
+      "decision": "pass2",
+      "reason": "需要核对结构、训练分布和消融证据，但无需按 TEMPEST 威胁模型做第三遍安全审查。"
+    },
+    "pass2": {
+      "method": "DRUNet 以退化图像和同尺寸噪声水平图为输入，采用四尺度编码器-解码器和跳跃连接，并在各尺度使用残差块；作者去掉卷积偏置以改善未见噪声强度的行为。训练覆盖高斯噪声标准差 0-50。求解具体逆问题时，HQS 将数据保真子问题与去噪先验子问题交替更新，噪声水平和惩罚参数随迭代变化。作者在灰度/彩色去噪、去模糊、单图超分和去马赛克数据集上比较传统 PnP、学习式方法，并报告网络消融、经验收敛和资源开销。",
+      "claims": [
+        {
+          "claim": "DRUNet 作为单一条件化模型，在标准去噪数据集上优于多种经典和深度去噪基线。",
+          "evidence": "灰度去噪中作者概括其相对 BM3D 约高 0.9 dB、相对 DnCNN/IRCNN/FFDNet 约高 0.5 dB。",
+          "locator": "Table 1 and denoising discussion"
+        },
+        {
+          "claim": "去除卷积偏置改善超出训练噪声范围时的泛化。",
+          "evidence": "未见噪声标准差 200 的示例中，无偏置 DRUNet 的输出明显比带偏置版本稳定。",
+          "locator": "Figure 4"
+        },
+        {
+          "claim": "深度去噪先验可在同一 HQS 框架下支持多类逆问题。",
+          "evidence": "去模糊、超分辨率和去马赛克章节均使用同一 DRUNet 先验并给出与专用学习方法竞争的结果。",
+          "locator": "Image deblurring, super-resolution and demosaicing experiments"
+        },
+        {
+          "claim": "性能提升伴随可见计算代价。",
+          "evidence": "与 DnCNN 相比，论文报告运行时间约翻倍、FLOPs 约三倍、最大 GPU 内存约四倍。",
+          "locator": "Complexity and runtime discussion"
+        }
+      ],
+      "figure_status": "reviewed",
+      "figures": [
+        {
+          "locator": "Network architecture figure",
+          "experiment": "展示噪声水平图如何与图像共同输入多尺度 DRUNet，并经残差块和跳跃连接恢复图像。",
+          "control": "结构图无定量对照，相关消融比较有无偏置、残差块配置和训练数据。",
+          "finding": "噪声条件显式进入网络，使一个模型可服务多个噪声强度和迭代阶段。",
+          "assessment": "supports",
+          "evidence": "The architecture concatenates the noise-level map with the degraded image at the input."
+        },
+        {
+          "locator": "Figure 4",
+          "experiment": "把训练范围外的高噪声输入交给带偏置和无偏置 DRUNet。",
+          "control": "网络主体相同，主要差异是卷积偏置。",
+          "finding": "无偏置模型在极端噪声下更稳定，支持作者关于偏置影响外推的判断。",
+          "assessment": "supports",
+          "evidence": "The bias-free model preserves meaningful structure at sigma 200 while the biased version deteriorates."
+        },
+        {
+          "locator": "Tables 1-2",
+          "experiment": "在灰度和彩色标准数据集上按多个噪声强度比较 PSNR。",
+          "control": "BM3D、DnCNN、IRCNN、FFDNet 等公开基线。",
+          "finding": "DRUNet 在所列标准集上总体领先，但不同数据集的优势幅度并不相同。",
+          "assessment": "supports",
+          "evidence": "The reported gains are larger on Set12/BSD68 than on some color-image datasets."
+        }
+      ],
+      "limitations": {
+        "status": "inferred",
+        "items": [
+          {
+            "text": "主要训练和评测采用合成高斯噪声及标准自然图像退化，不能直接代表电磁泄漏中的复数噪声、同步误差和设备域偏移。",
+            "basis": "analyst_inferred",
+            "evidence": "The denoiser is trained on Gaussian noise levels and the restoration tasks use conventional image degradation models.",
+            "locator": "Training setup and task formulations"
+          },
+          {
+            "text": "HQS 与深度去噪器组合的收敛主要以实验现象说明，缺少覆盖非线性去噪器的完整理论保证。",
+            "basis": "analyst_inferred",
+            "evidence": "The paper emphasizes empirical convergence and intermediate-result analysis.",
+            "locator": "Convergence analysis"
+          },
+          {
+            "text": "更强模型带来较高 FLOPs 和显存，部署到低延迟攻击链时需要重新权衡。",
+            "basis": "author_stated",
+            "evidence": "The runtime section reports higher time, FLOPs and peak GPU memory than DnCNN.",
+            "locator": "Complexity and runtime discussion"
+          }
+        ]
+      },
+      "questions": [
+        "在电磁 I/Q 双通道输入上，噪声水平图仍对应什么可测物理量？",
+        "DRUNet 的多尺度与偏置设计各自对同步误差、窄带噪声和跨设备变化贡献多少？",
+        "直接端到端 DRUNet 与显式物理数据保真项的 PnP 迭代，哪一种更适合当前攻击链？"
+      ]
+    },
+    "positioning": {
+      "role": "方法基座",
+      "reason": "它提供 Deep-TEMPEST 使用的 DRUNet 结构及深度去噪先验方法论，但其证据域是自然图像复原。"
+    },
+    "external_context": []
+  },
+  "Compromisingemanations2002": {
+    "schema_version": 2,
+    "read_depth": "pass2",
+    "source_scope": "fulltext",
+    "source_url_or_id": "https://www.cl.cam.ac.uk/techreports/UCAM-CL-TR-577.pdf",
+    "overview": {
+      "summary": "Kuhn 的技术报告用公开、可复查的实验系统梳理计算机显示器的 compromising emanations。它不仅讨论 CRT 视频信号，还实测平板显示内部 FPD-Link、DVI/TMDS 数字链路和光学反射泄漏，说明“数字接口”并不会自动消除窃听风险：例如笔记本内部链路在隔着三个石膏板墙、约 10 米处仍能恢复可读文本，DVI 线缆在 3 米处也能得到可读泄漏。报告进一步研究字符识别、时序恢复、颜色与随机位干扰、HDCP 边界，并提出民用发射安全测试思路。它是后续 HDMI/DisplayPort 工作的重要机理和威胁模型基座，但大量证据来自 2002 年设备与高规格接收仪器，不能直接代替现代接口的量化评测。",
+      "key_points": [
+        "从 CRT 扩展到 FPD-Link、DVI/TMDS 与光学侧信道，给出公开的实验机理和距离证据。",
+        "说明编码、颜色和同步结构既可能帮助窃听，也可被软件与加密对策利用。",
+        "历史实验设备和显示技术较旧，现代链路必须重新测量而不能只引用结论。"
+      ],
+      "read_for": "建立显示泄漏的物理与历史基线，理解数字链路编码、同步、距离和防御为何会影响后续学习式攻击。"
+    },
+    "pass1": {
+      "category": "计算机安全技术报告，包含电磁与光学侧信道实验、信号分析、攻击技术和防护标准建议。",
+      "context": "军用 TEMPEST 标准长期不公开，民用安全研究缺少可复现实验数据；报告试图在普通办公室环境中系统测量当时的 CRT 和 LCD 显示泄漏。",
+      "correctness": "报告公开设备、距离、带宽、场强与重建图像，并多次说明仪器限制和信号平均条件；证据链较透明，但属于单作者、特定旧设备实验，现代普遍性需要重新验证。",
+      "contributions": [
+        "测量 CRT、FPD-Link、DVI/TMDS 和光学反射等多类显示泄漏。",
+        "分析字符识别、视频时序恢复、颜色编码和软件干扰对窃听的影响。",
+        "基于路径损耗与环境噪声提出民用发射安全测试框架。"
+      ],
+      "clarity": "章节组织完整，实验图、硬件参数和理论推导丰富；篇幅较长，阅读时应按显示链路和威胁问题选择章节。",
+      "gist": "报告通过普通办公室中的公开实验说明 CRT 与多种数字显示链都可能泄漏可恢复内容，并把物理机理、接收处理、自动识别和防御连接起来；它提供奠基证据，但设备年代和攻击者成本限制了今天的直接外推。",
+      "importance": "这是 1985 年奠基工作与现代 SDR/深度学习攻击之间最重要的公开技术桥梁。",
+      "relevance": "应作为泄漏机理、实验变量和防御讨论的历史主引用，并用来解释现代论文继承或改变了哪些假设。",
+      "decision": "pass2",
+      "reason": "全文包含多个与 HDMI/DisplayPort 直接相关的数字链路实验，必须读取方法和图表，单靠摘要会遗漏关键边界。"
+    },
+    "pass2": {
+      "method": "报告先建立视频时序、接收机带宽、天线和环境噪声的信号基础，再用高性能接收机、天线和数字示波器在普通办公室采集并平均周期性显示泄漏。CRT 章节研究频率、带宽、同步和字符模板；数字显示章节分别分析笔记本 FPD-Link 串行化和 DVI/TMDS 8b/10b 类编码的位模式与频谱；后续章节测试软件颜色、随机最低有效位、HDCP 思路及远距离光学反射。作者还把测得场强与路径损耗、公共噪声模型结合，推导民用测试限值建议。",
+      "claims": [
+        {
+          "claim": "笔记本内部数字显示链可以跨房间泄漏可读文本。",
+          "evidence": "目标与天线相距 10 米并隔三面 105 mm 石膏板墙时，Figure 4.3 仍给出容易阅读的 xterm 文本。",
+          "locator": "Section 4.1, Figure 4.3"
+        },
+        {
+          "claim": "TMDS 编码降低但没有消除 DVI 线缆的可读泄漏。",
+          "evidence": "在 324 MHz、50 MHz 带宽、3 米条件下测得约 56 dBµV/m，等效各向同性辐射功率约 120 nW，并得到可读图像。",
+          "locator": "Section 4.4, Figures 4.9-4.11"
+        },
+        {
+          "claim": "同步结构和颜色位模式会显著改变攻击可读性。",
+          "evidence": "报告分析平衡 TMDS 字、转换数量和 blanking 特殊码，并用特定前景/背景颜色增强或抑制接收对比。",
+          "locator": "Section 4.4, TMDS encoding analysis"
+        },
+        {
+          "claim": "链路加密只能保护加密点之前的线缆，显示设备内部处理仍可能泄漏。",
+          "evidence": "报告指出 HDCP 会使接口线缆辐射不可读，但设备内解密和后续周期处理仍可能产生信息泄漏。",
+          "locator": "Section 4.5, HDCP discussion"
+        }
+      ],
+      "figure_status": "reviewed",
+      "figures": [
+        {
+          "locator": "Figure 4.3",
+          "experiment": "笔记本与天线隔两个办公室、三面石膏板墙并相距约 10 米，接收内部 FPD-Link 辐射。",
+          "control": "正文与 3 米视距测量比较场强下降，并分解自由空间和墙体损耗。",
+          "finding": "即使跨房间，重建的 xterm 文本仍容易阅读，说明内部短线也可能成为主要发射源。",
+          "assessment": "supports",
+          "evidence": "The received amplitude is about 12 µV, corresponding to 39 dBµV/m, and the reconstructed xterm is described as easily readable."
+        },
+        {
+          "locator": "Figure 4.10",
+          "experiment": "DVI 显示系统发送 Figure 4.9 的颜色对比文本，在 324/648 MHz 频带采集并平均五帧。",
+          "control": "比较不同前景/背景颜色和两个接收频带。",
+          "finding": "TMDS 的编码失真降低质量，但特定位平衡颜色仍能产生可读泄漏。",
+          "assessment": "supports",
+          "evidence": "Readable emanations are shown at 3 m, including a 324 MHz measurement with about 56 dBµV/m field strength."
+        },
+        {
+          "locator": "Figures 3.9-3.10",
+          "experiment": "把光栅化接收图像切成等宽字符格并比较字符模板。",
+          "control": "比较不同接收带宽和相邻字符干扰。",
+          "finding": "固定字体和精确行频可简化无线字符识别，但低带宽会引入字符间干扰，高带宽又更敏感于对齐误差。",
+          "assessment": "supports",
+          "evidence": "The report describes the bandwidth trade-off between inter-character interference and frequency-alignment sensitivity."
+        }
+      ],
+      "limitations": {
+        "status": "reported",
+        "items": [
+          {
+            "text": "部分实验依赖高端接收机、示波器和多帧平均，作者明确说明仪器触发与平均速度限制影响了真实攻击流程。",
+            "basis": "author_stated",
+            "evidence": "A 256-frame average could take about ten minutes on the used oscilloscope, forcing direct sync triggering in most measurements.",
+            "locator": "Section 3.3, acquisition limitations"
+          },
+          {
+            "text": "设备、接口和显示技术属于 2002 年前后，现代 HDMI、DisplayPort、扩频与更高数据率需要重新测量。",
+            "basis": "analyst_inferred",
+            "evidence": "The digital experiments use NEC FPD-Link and early DVI/TMDS hardware such as ATI Rage Fury Pro and Samsung SyncMaster 170T.",
+            "locator": "Chapter 4 experimental devices"
+          },
+          {
+            "text": "路径损耗与安全限值依赖环境噪声、天线和攻击者能力假设，不能视为固定安全半径。",
+            "basis": "author_stated",
+            "evidence": "The proposed limits explicitly vary with rural/urban noise and assumed attacker distance.",
+            "locator": "Emission-security standard proposal"
+          }
+        ]
+      },
+      "questions": [
+        "若用现代低成本 SDR 和实时同步算法重做，历史上依赖高端仪器与长时间平均的结果会如何变化？",
+        "现代设备的主要发射源是外部线缆、内部 SerDes、显示面板驱动还是电源路径，如何逐项隔离？",
+        "软件颜色和随机位防御面对能重新训练的深度模型时是否仍有效？"
+      ]
+    },
+    "positioning": {
+      "role": "里程碑",
+      "reason": "它把 van Eck 的公开风险扩展为跨显示技术、可测量、可讨论防御的系统实验，是现代工作的重要机理基座。"
+    },
+    "external_context": []
+  },
+  "grtempest2022": {
+    "schema_version": 2,
+    "read_depth": "pass1",
+    "source_scope": "abstract",
+    "source_url_or_id": "https://doi.org/10.1109/AsianHOST56390.2022.10022149",
+    "overview": {
+      "summary": "gr-tempest 将经典 TEMPEST 显示窃听流程实现为开源 GNU Radio 模块。论文面向从计算机与显示器接口辐射中恢复屏幕图像，给出可扩展的 SDR 接收机，并以 VGA 和 HDMI 场景展示其用途。它的主要价值不是提出学习式重建，而是把调谐、同步、光栅化等信号前端变成可复用代码，从而提供非学习基线和后续数据采集入口。当前记录只核对到摘要与仓库来源，尚未阅读全文，也未运行代码，因此不能判断不同接口上的定量恢复质量、参数鲁棒性和复现实用成本；这些应在真正采用该工具作为 baseline 时再进入第二遍。",
+      "key_points": [
+        "提供首批面向显示 TEMPEST 的开源 GNU Radio/SDR 实现。",
+        "覆盖 VGA 与 HDMI 示例，核心作用是信号接收、同步和光栅化，而非学习式后处理。",
+        "当前只完成摘要级核对，性能与可复现性尚未评估。"
+      ],
+      "read_for": "快速理解 Deep-TEMPEST 使用的传统前端和 baseline 来源；准备复现时再核查参数、硬件与代码。"
+    },
+    "pass1": {
+      "category": "开源硬件安全工具与 SDR 系统实现论文。",
+      "context": "TEMPEST 显示窃听长期缺少公开、可扩展实现，研究者难以用统一前端采集和重建不同显示接口的泄漏。",
+      "correctness": "摘要明确说明实现目标、GNU Radio 平台和 VGA/HDMI 示例，但没有足够方法与结果细节供本轮判断性能、比较公平性或复现成功率。",
+      "contributions": [
+        "把显示接口电磁辐射接收与图像恢复实现为开源 GNU Radio 工具。",
+        "提供 VGA 和 HDMI 的使用示例，并强调 DSP 流程的可扩展性。"
+      ],
+      "clarity": "摘要层面问题和产物明确；算法参数、硬件条件、定量指标和失败模式需要全文或代码确认。",
+      "gist": "论文提供开放的 GNU Radio TEMPEST 接收机，让研究者从显示接口辐射形成屏幕图像；它适合作为传统信号前端和非学习基线，但当前摘要证据不足以评价效果上限。",
+      "importance": "开源实现降低了后续 HDMI 学习式研究的数据采集和 baseline 门槛。",
+      "relevance": "与当前项目的前端、同步和传统基线直接相关，但方法创新重点不在图像神经网络。",
+      "decision": "stop",
+      "reason": "当前总览阶段已足以定位其工具角色；只有在运行 baseline 或审查前端公平性时才需要进入第二遍。"
+    },
+    "depth_exception": {
+      "required_depth": "pass3",
+      "code": "retrieval_failed",
+      "reason": "该工作属于 SOTA 能力对照，按交付契约应完成第三遍；本轮只取得摘要和官方代码仓库信息，未取得可核对方法、图表与评测条件的论文全文。",
+      "attempted_sources": [
+        "DOI publisher page: 10.1109/AsianHOST56390.2022.10022149",
+        "OpenAlex and title search",
+        "official GitHub repository: git-artes/gr-tempest"
+      ],
+      "last_attempted": "2026-07-19"
+    },
+    "positioning": {
+      "role": "方法基座",
+      "reason": "它提供后续学习式 TEMPEST 工作可直接继承和比较的开源信号前端。"
+    },
+    "external_context": []
+  },
+  "Electromagneticradiation1985": {
+    "schema_version": 2,
+    "read_depth": "pass1",
+    "source_scope": "metadata+secondary",
+    "source_url_or_id": "https://doi.org/10.1016/0167-4048(85)90046-X",
+    "overview": {
+      "summary": "Wim van Eck 1985 年的文章通常被视为公开显示电磁窃听研究的起点：它让民用计算机安全领域认识到，视频显示设备的无意辐射可能在一定距离上被接收并重建为屏幕内容，后来这一类攻击也常被称为 Van Eck phreaking。对当前调研而言，它最重要的作用是奠基和提供历史坐标，而不是直接充当现代数字接口的实验 baseline。本轮没有取得并阅读全文，只有 DOI 书目信息及 Kuhn 2002 技术报告对其历史角色和 CRT 视频终端工作的回顾；因此此处只做第一遍定位，不写具体距离、设备参数、图表或性能数字，也不据二手材料伪造第二遍方法审读。",
+      "key_points": [
+        "公开展示视频显示设备电磁辐射可造成屏幕信息泄漏，奠定民用 TEMPEST 研究路线。",
+        "研究对象属于早期 CRT/视频终端时代，不能直接代表 HDMI 或 DisplayPort。",
+        "当前证据范围是元数据和可靠二手回顾，所有具体原文细节仍待核验。"
+      ],
+      "read_for": "用于 Introduction 和 related work 的历史定位；若论文论证依赖其具体实验条件，必须先取得原文再深读。"
+    },
+    "pass1": {
+      "category": "显示电磁泄漏的历史奠基论文；当前仅完成书目和二手材料初筛。",
+      "context": "1985 年前相关能力主要存在于保密或军用 TEMPEST 语境，van Eck 的公开发表使民用安全研究开始正视视频终端辐射窃听。",
+      "correctness": "历史角色由后续技术报告一致回顾，DOI 与题录可核；但原文方法、实验条件和结论措辞本轮不可见，不能判断具体论证质量。",
+      "contributions": [
+        "公开提出并实验性论证可从视频显示单元电磁辐射重建信息。",
+        "形成后续 Van Eck phreaking 与显示 TEMPEST 研究的公共起点。"
+      ],
+      "clarity": "没有原文，无法评价文章的图表、写作和方法透明度；当前清晰度判断仅限题名与后续引用语境。",
+      "gist": "这篇论文的可靠当前结论仅是历史定位：它使显示电磁窃听风险进入公开民用安全文献；具体攻击距离、接收设备和恢复质量仍未知，不能从后续概述倒推。",
+      "importance": "几乎所有现代显示泄漏工作都以它作为公开研究起点，适合承担奠基引用。",
+      "relevance": "为现代 HDMI、手机和 DisplayPort 工作提供历史纵轴，但不是可直接复用的现代协议或网络基线。",
+      "decision": "stop",
+      "reason": "现有材料只支持历史初筛；在取得原文之前继续做第二遍会越过证据边界。"
+    },
+    "depth_exception": {
+      "required_depth": "pass2",
+      "code": "fulltext_unavailable",
+      "reason": "正式 confirmed 论文至少应完成第二遍，但本轮未取得可核验的原文；当前内容只支持 DOI 书目信息和 Kuhn 2002 对其历史角色的二手回顾。",
+      "attempted_sources": [
+        "DOI publisher page: 10.1016/0167-4048(85)90046-X",
+        "OpenAlex and title search",
+        "Kuhn 2002 technical report bibliography and historical discussion"
+      ],
+      "last_attempted": "2026-07-19"
+    },
+    "positioning": {
+      "role": "奠基",
+      "reason": "它将显示电磁窃听风险公开带入民用计算机安全研究，并成为后续工作的共同历史起点。"
+    },
+    "external_context": [
+      {
+        "text": "Kuhn 2002 将 van Eck 1985 的工作描述为使民用计算机安全社区认识到该风险的关键公开研究。",
+        "source": "Markus G. Kuhn, UCAM-CL-TR-577",
+        "evidence": "The report states that the civilian computer-security community became aware of the risk through van Eck's 1985 work."
+      }
+    ]
+  },
+  "UNet2015": {
+    "schema_version": 2,
+    "read_depth": "pass2",
+    "source_scope": "fulltext",
+    "source_url_or_id": "https://arxiv.org/pdf/1505.04597.pdf",
+    "overview": {
+      "summary": "U-Net 提出对称的收缩路径和扩张路径：编码端逐步提取上下文，解码端上采样，并通过跳跃连接拼接同尺度高分辨率特征，从而同时保留定位与语义信息。论文面向生物医学图像分割，强调在标注极少时通过弹性形变等强数据增强训练；在电子显微镜神经结构和细胞分割任务上取得当时领先结果。它与当前电磁屏幕恢复的关系主要是网络骨架：Deep-TEMPEST 使用的 DRUNet 继承了 U-Net 式多尺度编码器-解码器和跳跃连接，但任务从像素分类变为受噪逆映射，数据、损失和证据均不同。因此本文适合作为结构背景，不应当作 TEMPEST 效果依据。",
+      "key_points": [
+        "编码器-解码器与同尺度跳跃拼接兼顾上下文和精确定位。",
+        "借助弹性形变等增强，在少量标注生物医学图像上训练。",
+        "对本项目是网络结构祖先，不是电磁泄漏或图像复原的直接 baseline。"
+      ],
+      "read_for": "理解 U-Net 多尺度和跳跃连接的原始设计动机，避免把后来 DRUNet 的噪声条件化与残差设计误归给 U-Net。"
+    },
+    "pass1": {
+      "category": "卷积神经网络与生物医学图像分割方法论文。",
+      "context": "传统滑窗 CNN 重复计算且难兼顾定位，生物医学任务又常只有很少标注样本，需要高效的端到端分割结构和强增强。",
+      "correctness": "全文给出网络结构、训练增强和多个分割数据集结果；主张限于生物医学分割，不能直接外推到图像复原或电磁信号重建。",
+      "contributions": [
+        "提出对称收缩/扩张路径和同尺度特征拼接的 U-Net。",
+        "用弹性形变等增强提升少样本分割训练。",
+        "使用 overlap-tile 与镜像边界支持大图无缝分割。"
+      ],
+      "clarity": "结构图和实验设置简洁明确，关键机制容易定位；原始论文并未覆盖后来 U-Net 家族的诸多变体。",
+      "gist": "U-Net 用多尺度编码器-解码器和跳跃拼接在少标注生物医学图像上实现精确分割；它为后续恢复网络提供结构原型，但不包含 TEMPEST 观测模型、I/Q 输入或去噪先验。",
+      "importance": "是现代图像分割和许多图像复原网络的基础结构之一。",
+      "relevance": "用于追溯 DRUNet 的网络谱系和解释多尺度特征融合，相关但不需要按安全论文深读。",
+      "decision": "pass2",
+      "reason": "它虽不直接回答 EM 泄漏攻击问题，但正式语料中的方法基座至少需要核清结构、训练机制、实验结果和外推边界，因此进入第二遍。"
+    },
+    "pass2": {
+      "method": "U-Net 由收缩路径和近似对称的扩张路径组成。收缩端重复使用 3×3 卷积、ReLU 与 2×2 最大池化，并在每次下采样后增加通道数；扩张端先上采样，再用 2×2 卷积减半通道，并与收缩端相同尺度、经裁剪的特征图拼接，随后继续 3×3 卷积。网络共有 23 个卷积层。训练使用像素级 softmax 与交叉熵，另通过预计算权重图提高相邻细胞边界的重要性；在标注很少时，随机弹性形变是关键增强。大图推理采用 overlap-tile，并用镜像外推补足边界上下文。",
+      "claims": [
+        {
+          "claim": "收缩路径负责捕获上下文，扩张路径结合高分辨率特征实现精确定位。",
+          "evidence": "The expanding path is more or less symmetric to the contracting path, and yields a u-shaped architecture.",
+          "locator": "Section 2 and Figure 1"
+        },
+        {
+          "claim": "强数据增强使网络能从很少的标注图像中学习，弹性形变尤其用于模拟生物组织形变。",
+          "evidence": "Data augmentation is essential to teach the network the desired invariance and robustness properties, when only few training samples are available.",
+          "locator": "Section 2"
+        },
+        {
+          "claim": "论文在 ISBI 2012 EM segmentation challenge 上报告 0.0003529 的 warping error 和 0.0382 的 Rand error。",
+          "evidence": "u-net (7 rotated images) 0.0003529 0.0382",
+          "locator": "Table 1"
+        },
+        {
+          "claim": "在 ISBI cell tracking challenge 的两个数据集上，U-Net 的 IoU 分别为 92% 和 77.5%。",
+          "evidence": "u-net 92.0% 77.5%",
+          "locator": "Table 2"
+        }
+      ],
+      "figure_status": "reviewed",
+      "figures": [
+        {
+          "locator": "Figure 1",
+          "experiment": "展示完整 U-Net 架构及每层特征图尺寸和通道数。",
+          "control": "收缩端与扩张端按尺度对齐，并显式标出 copy-and-crop 跳跃连接。",
+          "finding": "网络通过多尺度下采样获得上下文，再把高分辨率编码特征拼回解码端。",
+          "assessment": "supports",
+          "evidence": "Blue boxes correspond to a multi-channel feature map; white boxes represent copied feature maps."
+        },
+        {
+          "locator": "Figure 2",
+          "experiment": "说明任意大图的 overlap-tile 推理和缺失边界上下文处理。",
+          "control": "输入图像边界用镜像外推，输出只保留具有完整上下文的中心区域。",
+          "finding": "该策略允许网络无缝分割大于训练 patch 的图像。",
+          "assessment": "supports",
+          "evidence": "Missing input data is extrapolated by mirroring."
+        },
+        {
+          "locator": "Figure 3",
+          "experiment": "用权重图强调接触细胞之间的窄边界。",
+          "control": "比较原始图像、分割标注与像素级损失权重。",
+          "finding": "边界像素被赋予更高权重，以促使网络分离相邻实例。",
+          "assessment": "supports",
+          "evidence": "The separation border is computed using morphological operations."
+        }
+      ],
+      "limitations": {
+        "status": "inferred",
+        "items": [
+          {
+            "text": "论文证据来自生物医学分割，输出是像素类别；它没有验证连续图像复原、EM 信号输入、跨设备泛化或 OCR 可读性，因此只能支持结构来源，不能支持 TEMPEST 性能。",
+            "basis": "analyst_inferred",
+            "evidence": "实验章节只报告 EM segmentation challenge 和 cell tracking challenge 的分割指标。",
+            "locator": "Sections 3.1-3.2 and Tables 1-2"
+          },
+          {
+            "text": "挑战数据规模很小，性能依赖强增强和特定任务设计；原论文没有系统消融每个结构组件。",
+            "basis": "analyst_inferred",
+            "evidence": "EM training data contains 30 images, and the paper emphasizes elastic deformations for limited annotations.",
+            "locator": "Sections 2 and 3.1"
+          }
+        ]
+      },
+      "questions": [
+        "Deep-TEMPEST/DRUNet 实际保留了 U-Net 的哪些连接，哪些模块来自后续 DRUNet 而非本文？",
+        "在 EM 屏幕恢复中，跳跃连接是否同时传递有用边缘与设备相关噪声，需要怎样的跨设备消融？"
+      ]
+    },
+    "positioning": {
+      "role": "方法基座",
+      "reason": "它提供 DRUNet 所继承的编码器-解码器与跳跃连接骨架。"
+    },
+    "external_context": []
+  },
+  "ElectromagneticEavesdrop2026": {
+    "schema_version": 2,
+    "read_depth": "pass1",
+    "source_scope": "abstract",
+    "source_url_or_id": "https://doi.org/10.1109/TDSC.2026.3653840",
+    "overview": {
+      "summary": "这篇工作把显示电磁窃听扩展到 DisplayPort。与较容易形成视频包络的模拟接口不同，DisplayPort 的高速串行与扰码使简单 AM 解调难以直接恢复图像；作者据摘要描述设计 SDR 处理方法，恢复视频时序并从接收信号中得到可识别的屏幕内容，在接收带宽约为链路比特率十分之一时仍展示可读文本和颜色。它是当前集合中时间最新、接口最接近现代设备的邻近工作，可能改变“DisplayPort 尚未被公开攻破”的 related-work 口径。但本轮只有摘要级材料，尚不能核对设备数量、距离、量化指标、比较基线、统计不确定性和代码可得性，所以只能标作最新近邻，不能直接宣称其优于 HDMI 方法。",
+      "key_points": [
+        "针对 DisplayPort 扰码和高数据率设计新的 SDR 恢复流程，而非直接复用模拟 AM 解调。",
+        "摘要声称在接收带宽远低于链路比特率时仍能恢复可读文本和颜色。",
+        "属于 2026 年最新近邻，但全文与量化证据尚未核验。"
+      ],
+      "read_for": "及时修正 related work 的接口覆盖范围，并在取得全文后重点比较其同步、解扰、带宽和跨设备协议。"
+    },
+    "pass1": {
+      "category": "现代数字显示接口的电磁侧信道系统安全论文；当前仅摘要级审读。",
+      "context": "已有公开工作覆盖 CRT、VGA、DVI、HDMI 和移动内部链路，而 DisplayPort 的扰码和高速串行特性使传统恢复更困难。",
+      "correctness": "摘要给出问题、技术难点和定性恢复结果，但没有足够的实验数量与表格，无法判断攻击成功率、比较公平性和结论外推范围。",
+      "contributions": [
+        "公开论证 DisplayPort 电磁辐射中仍可恢复屏幕内容。",
+        "针对扰码、高速链路和有限接收带宽提出 SDR 处理方法。"
+      ],
+      "clarity": "摘要能够定位研究缺口和主要结果；方法细节、设备配置、图表与指标需全文确认。",
+      "gist": "论文声称克服 DisplayPort 扰码和带宽障碍，从 SDR 接收信号中恢复可读文本与颜色；它证明接口并非天然安全，但当前摘要不足以判断稳定性和相对性能。",
+      "importance": "它是时间最新且面向现代主流接口的工作，会直接影响研究新颖性与接口覆盖叙事。",
+      "relevance": "属于 HDMI 攻击的最新近邻，需要优先补全文并与 Deep-TEMPEST 区分信号处理和学习重建贡献。",
+      "decision": "stop",
+      "reason": "本轮可见材料不足以负责任地生成第二遍证据链；先保留为必追踪近邻。"
+    },
+    "depth_exception": {
+      "required_depth": "pass3",
+      "code": "source_incomplete",
+      "reason": "该工作属于当前 SOTA/最新近邻，按交付契约应完成第三遍；当前只有摘要级信息，无法复核 DisplayPort 处理链、设备覆盖、定量指标、对照和失败场景。",
+      "attempted_sources": [
+        "DOI publisher page: 10.1109/TDSC.2026.3653840",
+        "OpenAlex and IEEE Xplore metadata search",
+        "title and author web search"
+      ],
+      "last_attempted": "2026-07-19"
+    },
+    "positioning": {
+      "role": "最新近邻",
+      "reason": "它把公开显示窃听覆盖到 DisplayPort，并可能收窄现有 HDMI 研究的接口新颖性表述。"
+    },
+    "external_context": []
+  }
+}

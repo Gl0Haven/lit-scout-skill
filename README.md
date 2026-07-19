@@ -1,8 +1,16 @@
 # lit-scout
 
-学术调研侦察 skill —— 把"一堆搜索结果"变成**可直接用于写作和定位**的结构化产物（集合内引用图(有原文 evidence 才升级为方法谱系) / SOTA 对照 / gap 定位 / 候选 baseline / 必引清单），而不是散搜结果或裸书目。
+学术调研侦察 skill：把"一堆搜索结果"变成**可直接筛选、细读和写作定位**的结构化产物，包括逐篇总结、Keshav 三遍式详读、SOTA/能力对照、gap、baseline、必引清单与集合内引用图。只有拿到原文 evidence 的关系才会升级为方法谱系。
 
-核心承诺：**引用幻觉 = 0**。任何论文/DOI/作者只能来自检索工具真实返回；每条引用经多源检索命中真实 DOI/arXiv 并标题比对后才采用；灰区不删、交人工或自动扒原文裁决。
+核心承诺：**正式书目不接收未经验证的引用**。论文、DOI、作者只能来自检索工具真实返回；每条引用经多源检索命中真实 DOI/arXiv 并完成元数据比对后才进入 confirmed，灰区保留给人工或原文裁决。`confirmed` 证明论文身份真实，不等于论文结论、指标或质量已经自动核实；后者必须依赖全文 evidence、locator 与 Trust 层。
+
+## 安装
+将仓库放到 Claude Code 或 Codex 的 skill 根目录，并保持目录名为 `lit-scout`：
+
+```powershell
+git clone https://github.com/Gl0Haven/lit-scout-skill.git "$HOME\.claude\skills\lit-scout"
+# Codex 可改为：$HOME\.codex\skills\lit-scout
+```
 
 ## 五种模式
 | 模式 | 用途 | 详细 |
@@ -23,7 +31,20 @@
 - **needs-review**：强但不完美（含标题孪生）→ 保留待裁决，**绝不静默删**；可由 `adjudicate_agent` 扒原文按硬字段自动升/降档
 - **rejected**：无法解析 / 相似度过低（疑似编造）→ 隔离
 
-不变量：**最终产物 0 编造引用** 且 **0 真论文被静默丢弃**。
+交付不变量：**未通过验证门的引用不进入正式书目**，且 review/rejected 候选不会被静默丢弃。
+
+## 快速核验（PowerShell 7）
+```powershell
+@'
+[{"title":"Attention Is All You Need","year":2017}]
+'@ | Set-Content -LiteralPath cand.json -Encoding utf8
+
+python scripts/preflight.py
+python scripts/verify_citations.py --in cand.json --threshold 0.92 --sleep 0.5 |
+  Set-Content -LiteralPath verdict.json -Encoding utf8
+```
+
+`verdict.json` 输出 `confirmed`、`review`、`rejected` 三档。完整调研还会由 agent 生成 summaries、taxonomy、SOTA、seeds、search log 等结构化输入，再交给 `build_outputs.py` 统一构建，最后必须通过 `check_outputs.py`。
 
 ## 依赖与环境
 - Python 3.8+，**核心脚本仅标准库即可运行**；建议 `pip install truststore certifi`（HTTPS 证书，避免精简环境 arXiv 报 CERTIFICATE_VERIFY_FAILED）。
@@ -32,15 +53,17 @@
 - 批量核验/检索前可先 `python scripts/preflight.py` 自检源连通性 + key 状态。
 - **PDF 全文抽取（可选）** 另需依赖，装进专用 venv，核心不受影响：`python -m venv .venv && .venv/Scripts/python -m pip install -r requirements-pdf.txt`，用该 venv 的 python 跑 `fetch_fulltext.py`；未装则自动回退摘要。
 
-## 验证门用法
-```bash
-echo '[{"title":"Attention Is All You Need","year":2017}]' > cand.json
-python scripts/verify_citations.py --in cand.json --threshold 0.92 --sleep 0.5 > verdict.json
-# 输出 {confirmed:[...], review:[...], rejected:[...]}
-```
-
 ## 产物
-默认落 `lit-scout-out/<topic>/`：`report.md`、`verified.bib`/`verified.ris`/`verified.csl.json`/`verified.enw`（仅 confirmed，带真实 DOI + 代码链接；覆盖 BibTeX/Zotero/pandoc/EndNote）、`needs-review.md`、`rejected.md`、`obsidian/`；可选 `search-strategy.md`（检索可复现报告，`--search-log`）与 `survey-draft.md`（投稿体综述草稿，survey_writer_agent 产，只引 verified.bib）。Obsidian 用 `cites::`/`cited-by::` wikilink 渲染**集合内引用图**(有原文 evidence 才升级 `improves::` 方法谱系)，MOC 按 taxonomy 分组；见 `references/export-zotero-obsidian.md`。
+默认把一次调研保存为一个项目目录 `lit-scout-out/<project>/`：
+
+- `report.md`：第一层阅读。每篇提供 220-600 个中文字符、可独立理解的精炼总结，覆盖问题、方法、主要结果与边界，并给出核心要点和深读价值。
+- `papers/_index.md`、`papers/<slug>.md`：第二层阅读。逐篇保存 Keshav 三遍式总结、主张证据、图表审读和 Reviewer 复核，并与总览双向链接。
+- `obsidian/`：完整 Obsidian 笔记和集合内引用图；有原文 evidence 时才输出方法关系。
+- `verified.bib`、`verified.ris`、`verified.csl.json`、`verified.enw`：仅导出 confirmed，并保留真实 DOI 与已核验代码链接。
+- `project.json`、`corpus.json`、`needs-review.md`、`rejected.md`：项目入口、canonical 数据与验证审计记录。
+- `search-strategy.md`、`survey-draft.md`：分别在提供 search log 或请求投稿体综述时生成。
+
+正式 confirmed 论文至少完成第二遍阅读；必读种子、当前 SOTA、直接竞品等核心论文应完成第三遍。全文不可得等例外必须写明原因和检索审计，不允许用空模板伪装完成。完整契约见 `references/paper-reading.md`。
 
 ## 目录
 ```
@@ -58,19 +81,22 @@ lit-scout/
 │   ├── check_outputs.py     # 输出一致性校验门 (交付前必跑, 支持 --mode)
 │   └── check_voice.py       # 去 AI 味扫描(WARN) + survey 引用硬校验(\cite{}/[citekey])
 ├── references/              # 各模式流程 + 检索源 + 输出/OS 规则
+│   └── paper-reading.md      # 两层总结 + Keshav 三遍阅读深度契约
 ├── agents/                  # 各 agent prompt（按模式调度）
 ├── assets/                  # watchlist 等模板
 ├── evals/
 │   ├── trigger-eval.json    # 触发评测集
 │   ├── gold-citations.json  # 验证门回归 gold set (已知真/假引用)
 │   ├── run_gold.py          # 跑 gold set, 报混淆矩阵 + 校验 0幻觉不变量
-│   └── test_fetch_fulltext.py # fetch_fulltext 离线单测(mock 网络: resolver 分支 + %PDF 守卫 + 抽取)
+│   ├── fixtures/            # 总结/全文来源的离线 E2E fixtures
+│   ├── test_fetch_fulltext.py # fetch_fulltext 离线单测(mock 网络: resolver 分支 + %PDF 守卫 + 抽取)
+│   └── test_summary_pipeline.py # summaries v2 归一化、渲染、schema 与离线 E2E 回归
 ├── requirements.txt         # 可选 truststore/certifi (HTTPS 证书)
 ├── requirements-pdf.txt     # 可选 PDF 全文抽取 (PyMuPDF/pymupdf4llm/pdfplumber, 装进 .venv)
 └── LICENSE                  # MIT
 ```
 
-可信度层(Trust)：confirmed 只代表"真实存在"，build_outputs 另算 **撤稿/评审层(preprint/conference/journal)/引用热度/版本状态/期刊质量软信号**，并结合验证门的**跨索引三角验证**，report 出「可信度告警」(撤稿禁作 baseline、纯预印本、单索引存疑、venue 元数据稀薄)。**存在性 ≠ 可信度**。
+可信度层(Trust)：confirmed 只代表"真实存在"，build_outputs 另算 **撤稿/评审层(preprint/report/conference/journal)/引用热度/版本状态/期刊质量软信号**，并结合验证门的**跨索引三角验证**，report 出「可信度告警」(撤稿禁作 baseline、纯预印本、单索引存疑、venue 元数据稀薄)。人工类型覆盖后会同步派生 Trust 标签；**存在性 ≠ 可信度**。
 
 全文与 claim 核对(可选，0 幻觉脊柱的深化)：`fetch_fulltext.py` 抓开放获取 PDF 抽全文 → `check_claims.py` 在全文里机械定位 SOTA 指标值/关系断言的证据 → `faithfulness_agent` 判定并撤下不被支持的论断。把"引用存在"推进到"论断也对得上"。需 PDF venv（`requirements-pdf.txt`），抓不到自动回退摘要。
 
@@ -82,26 +108,34 @@ lit-scout/
 candidates → dedup.py(去重: DOI主键+标题作者兜底+预印本↔出版归并)
           → verify_citations.py(五源核验 + 持久缓存 + 跨索引三角验证) → verdict.json(confirmed/review/rejected)
   可选深度: fetch_fulltext.py(抓OA全文) → check_claims.py(claim证据定位) → faithfulness_agent 撤下不实断言
-  agent 产出可选输入: summaries · code_repos · taxonomy · sota · seeds · manual_overrides
-                      · search_log(检索可复现) · positioning(模式①) · circles(模式④)
+  agent 产出可选输入: summaries(v2 项目总述 + 三遍式详读) · code_repos · taxonomy · sota · seeds · manual_overrides
+                      · search_log(来源/平台/检索式/去重/筛选文献流) · positioning(模式①) · circles(模式④)
           → build_outputs.py [--summaries --code-repos --taxonomy --sota --seeds --overrides
                               --search-log --positioning --circles --merge-corpus]
-              → corpus.json(canonical, 含 trust 可信度层)
-                → report.md / verified.bib / verified.ris / verified.csl.json / verified.enw
+              → project.json + corpus.json(canonical, 含 trust 可信度层)
+                → report.md(逐篇精炼总述) / papers/_index.md / papers/<slug>.md(Keshav 详读)
+                  / verified.bib / verified.ris / verified.csl.json / verified.enw
                   / obsidian/ / needs-review.md / rejected.md
                   / search-strategy.md(可选) ; survey_writer_agent 另出 survey-draft.md(可选)
-          → check_outputs.py [--mode landscape|positioning|seed|tracking] (必须 ALL PASS 才交付)
+          → check_outputs.py [--mode landscape|positioning|seed|tracking] (正式调研拒绝旧版单段摘要；必须 ALL PASS 才交付)
           → check_voice.py (去 AI 味 WARN + survey 引用硬校验; check_outputs 末尾自动调)
 ```
-身份(id/title/year)以 verdict 为权威，富化只补不覆盖；引用边诚实标 `cites`（方法谱系须每边带原文 evidence）；`--overrides` 仅改导出类型不伪造源 type。
+身份(id/title/year)以 verdict 为权威，富化只补不覆盖；引用边诚实标 `cites`（方法谱系须每边带原文 evidence）；`--overrides` 不伪造源 type，但会同步人工校正后的导出类型与派生 Trust 标签。
 
 ## 测试与回归
-两层保护，改动后跑一遍防退化：
+先跑全部离线回归：
+
+```powershell
+python -m unittest discover -s evals -p "test_*.py"
+```
+
+分层检查包括：
 - **验证门 0 幻觉不变量**（需网络）：`python evals/run_gold.py --no-cache --sleep 2`。跑 28 条已知真/假引用 gold set，
   报混淆矩阵并断言「0 编造进 confirmed、0 真论文被 rejected」，违反即非 0 退出。
-- **全文抽取逻辑**（离线，秒级）：`.venv/Scripts/python evals/test_fetch_fulltext.py`。mock 网络，覆盖 `fetch_fulltext`
+- **全文抽取逻辑**（离线，秒级）：`python evals/test_fetch_fulltext.py`。mock 网络，覆盖 `fetch_fulltext`
   的 resolver 各分支（pdf_url 优先 / oa_url 兜底 / 真无 OA / 查询失败区分）+ `%PDF` 魔数守卫 + 真实抽取（用 fitz 现造 PDF）。
   未装 PDF 库时抽取那条自动 SKIP，其余仍跑。
+- **双层总结管道**（离线，秒级）：`python evals/test_summary_pipeline.py`。覆盖旧摘要兼容、`overview` 质量、项目清单、逐篇 Keshav 详读、双向链接、schema 失败路径及 `build_outputs → check_outputs` 端到端。
 - **触发评测**：`evals/trigger-eval.json`（25 条，含模糊领域/稿件核验等正反例），核对 skill 描述的触发准确度。
 
 ## License

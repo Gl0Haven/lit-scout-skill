@@ -1,0 +1,22 @@
+[
+  {
+    "slug": "DeepTEMPEST2024",
+    "title": "Deep-TEMPEST: Using Deep Learning to Eavesdrop on HDMI from its Unintended Electromagnetic Emanations",
+    "pdf_url": "https://arxiv.org/pdf/2407.09717.pdf"
+  },
+  {
+    "slug": "ScreenGleaning2021",
+    "title": "Screen Gleaning: A Screen Reading TEMPEST Attack on Mobile Devices Exploiting an Electromagnetic Side Channel",
+    "pdf_url": "https://www.ndss-symposium.org/wp-content/uploads/ndss2021_4B-2_23021_paper.pdf"
+  },
+  {
+    "slug": "Compromisingemanations2002",
+    "title": "Compromising emanations: eavesdropping risks of computer displays",
+    "pdf_url": "https://www.cl.cam.ac.uk/techreports/UCAM-CL-TR-577.pdf"
+  },
+  {
+    "slug": "UNet2015",
+    "title": "U-Net: Convolutional Networks for Biomedical Image Segmentation",
+    "pdf_url": "https://arxiv.org/pdf/1505.04597.pdf"
+  }
+]

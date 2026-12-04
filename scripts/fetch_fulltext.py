@@ -18,11 +18,13 @@ PDF 来源解析顺序：arXiv id → arXiv PDF；否则 OpenAlex(open_access.oa
   .venv/Scripts/python scripts/fetch_fulltext.py --pdf-url https://host/paper.pdf --slug Paper2024 --out fulltext/
   # 批量(吃 corpus.json 的 papers 或自定义 [{slug,arxiv?,doi?,oaid?,title?}])
   .venv/Scripts/python scripts/fetch_fulltext.py --in corpus.json --out fulltext/ --email you@x.org
+  # 给 paper-figure 学图: 只留 PDF(按 slug 命名), 不抽全文
+  python scripts/fetch_fulltext.py --in corpus.json --keep-pdf figcorpus/pdfs --pdf-only > figcorpus/fetch.json
 输出：fulltext/<slug>.md（全文 markdown）+ stdout 一份 manifest JSON
   {slug:{ok, chars, source_url, method, error?}}。整合进 build_outputs 的 summaries 由 agent 完成。
 """
-import sys, os, json, re, time, argparse, ssl, urllib.parse, urllib.request
-from verify_citations import add_openalex_auth, redact_secret   # OpenAlex key 公共逻辑(同目录)
+import sys, os, json, re, time, argparse, ssl, shutil, subprocess, urllib.error, urllib.parse, urllib.request
+from verify_citations import add_openalex_auth, redact_secret, is_openalex_url   # OpenAlex key 公共逻辑(同目录)
 
 UA = {"User-Agent": "lit-scout-fulltext/0.1 (academic use)"}
 TIMEOUT = 60
@@ -81,6 +83,12 @@ def _get_bytes(url, retries=2):
             last = e
             if attempt < retries:
                 time.sleep(2)
+    # 某些 Windows 环境 Python 的 TLS 握手对 arXiv 等站点稳定 EOF, 而系统 curl 正常; 仅对不带 key 的主机兜底
+    if isinstance(last, (urllib.error.URLError, ssl.SSLError)) and shutil.which("curl") and not is_openalex_url(url):
+        r = subprocess.run(["curl", "-sSL", "--fail", "--max-time", str(TIMEOUT), "-A", UA["User-Agent"], url],
+                           capture_output=True)
+        if r.returncode == 0 and r.stdout:
+            return r.stdout
     raise last
 
 
@@ -166,7 +174,7 @@ def extract(pdf_path, backends):
     return "", "none"
 
 
-def process(rec, outdir, backends, email=None):
+def process(rec, outdir, backends, email=None, keep_pdf=None, pdf_only=False):
     slug = rec.get("slug") or rec.get("title", "paper")[:40]
     url, note = resolve_pdf_url(rec, email)
     if not url:
@@ -177,6 +185,15 @@ def process(rec, outdir, backends, email=None):
         return {"ok": False, "source_url": url, "error": f"下载失败: {type(e).__name__}: {redact_secret(e)[:80]}"}
     if not data[:5].startswith(b"%PDF"):
         return {"ok": False, "source_url": url, "error": "下载内容非 PDF(可能是落地页/被拦)"}
+    kept = None
+    if keep_pdf:   # 留 PDF 给 paper-figure/scripts/corpus.py 学图；仅限开放获取，只在本地用，不再分发
+        os.makedirs(keep_pdf, exist_ok=True)
+        kept = os.path.join(keep_pdf, re.sub(r"[^\w.\-]+", "_", slug) + ".pdf")
+        with open(kept + ".part", "wb") as f:
+            f.write(data)
+        os.replace(kept + ".part", kept)
+    if pdf_only:
+        return {"ok": True, "source_url": url, "method": "pdf-only", "pdf": kept, "bytes": len(data)}
     tmp = os.path.join(outdir, slug + ".pdf")
     os.makedirs(outdir, exist_ok=True)
     with open(tmp, "wb") as f:
@@ -191,7 +208,10 @@ def process(rec, outdir, backends, email=None):
     mdpath = os.path.join(outdir, slug + ".md")
     with open(mdpath, "w", encoding="utf-8") as f:
         f.write(f"<!-- source: {url} ({note}) · method: {method} -->\n\n" + text)
-    return {"ok": True, "source_url": url, "method": method, "chars": len(text), "path": mdpath}
+    res = {"ok": True, "source_url": url, "method": method, "chars": len(text), "path": mdpath}
+    if kept:
+        res["pdf"] = kept
+    return res
 
 
 def main():
@@ -206,8 +226,12 @@ def main():
     ap.add_argument("--slug", help="单篇模式的稳定输出名；默认使用 arXiv id、DOI 或标题")
     ap.add_argument("--out", default="fulltext", help="全文 markdown 落盘目录")
     ap.add_argument("--email", help="Unpaywall 兜底要用的邮箱(礼貌)")
+    ap.add_argument("--keep-pdf", metavar="DIR", help="另存 PDF 到 DIR/<slug>.pdf(给 paper-figure 图语料用)")
+    ap.add_argument("--pdf-only", action="store_true", help="只下载 PDF(需 --keep-pdf)，不抽全文、不需要抽取库")
     a = ap.parse_args()
-    backends = _check_libs()
+    if a.pdf_only and not a.keep_pdf:
+        sys.stderr.write("--pdf-only 需要同时给 --keep-pdf DIR\n"); sys.exit(1)
+    backends = [] if a.pdf_only else _check_libs()
     if a.inp:
         raw = json.loads(open(a.inp, encoding="utf-8").read())
         recs = raw.get("papers", raw) if isinstance(raw, dict) else raw
@@ -220,7 +244,7 @@ def main():
     manifest = {}
     for rec in recs:
         slug = rec.get("slug") or (rec.get("title", "paper")[:40])
-        manifest[slug] = process(rec, a.out, backends, a.email)
+        manifest[slug] = process(rec, a.out, backends, a.email, a.keep_pdf, a.pdf_only)
         sys.stderr.write(f"  {slug}: {'✓' if manifest[slug]['ok'] else '✗ '+manifest[slug].get('error','')}\n")
     json.dump(manifest, sys.stdout, ensure_ascii=False, indent=2)
 

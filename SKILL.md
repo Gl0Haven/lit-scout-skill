@@ -67,6 +67,8 @@ description: >-
 
 **全文与 claim 核对**(0 幻觉脊柱的深化，可选)：`scripts/fetch_fulltext.py` 抓开放获取 PDF 抽全文 markdown(PyMuPDF/pymupdf4llm，装在专用 venv 见 `requirements-pdf.txt`；抓不到回退摘要)；`scripts/check_claims.py` 在全文里**机械定位** SOTA 指标值/关系断言的证据(metric 给 supported/mismatch/not-found，relation 给候选证据句)，由 `faithfulness_agent` 据此判定并撤下不被支持的断言。把"引用存在"推进到"论断也对得上"。
 
+**图语料支线**（给 `paper-figure` 学配图，见 `references/figure-corpus.md`）：用户要"学这个方向的论文怎么配图 / 找一批同类论文的图"，或 paper-figure 需要领域参考时，按同题、同机制、同图职责、标杆四个圈放大检索，验证门照旧只留 confirmed，写 `figcorpus.json` 后用 `fetch_fulltext.py --keep-pdf DIR --pdf-only` 只取开放获取 PDF，交 `paper-figure/scripts/corpus.py` 分析图的职责、信息内容和图文分工。不跑精读深度门。
+
 **去重门**：`scripts/dedup.py`（scout 之后、verify 之前过一遍）。DOI 主键 + (标题 Jaccard≥0.90 且第一作者姓氏) 兜底 + **预印本↔出版版本归并**（保留 DOI 与 arxiv id，标 `version_status`）。多源 scatter-gather 必有跨源重复，纯标题归一化漏得厉害、会污染引用图与 SOTA 计数。
 
 **Trust 可信度层**（存在性之外，`build_outputs.py` 自动算）：撤稿(OpenAlex `is_retracted`) / 评审层(preprint/workshop/conference/journal) / 引用热度(年均被引) / 版本状态 / 期刊质量软信号(`venue_quality`：journal 但无 DOAJ/ISSN 且零被引→标"元数据稀薄"，保守不下掠夺定性)。report 出「可信度告警」（撤稿禁作 baseline、纯预印本未评审提示），`.bib` 给撤稿条目加 RETRACTED note，Obsidian frontmatter 带 `venue_type/peer_reviewed/retracted` 供 Dataview 查询。**存在性 ≠ 可信度**：confirmed 只代表"真实存在"，选 baseline/判 SOTA 前看 trust。

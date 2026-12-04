@@ -51,6 +51,7 @@ python scripts/verify_citations.py --in cand.json --threshold 0.92 --sleep 0.5 |
 - Python 3.8+，**核心脚本仅标准库即可运行**；建议 `pip install truststore certifi`（HTTPS 证书，避免精简环境 arXiv 报 CERTIFICATE_VERIFY_FAILED）。
 - 部分 Windows 上 `python3` 是商店占位别名 → 用 `python` 或绝对路径。
 - **无需任何 API key**（OpenAlex/CrossRef/DBLP/arXiv 免 key；S2 无 key 时限流即跳过）。可选设 `SEMANTIC_SCHOLAR_API_KEY`/`OPENALEX_EMAIL` 提速提配额。
+- **OpenAlex API key（可选）**：优先读环境变量 `OPENALEX_API_KEY`，否则读密钥文件（路径由 `OPENALEX_KEY_FILE` 指定，默认 `~/.config/key/openalex_key.txt`，UTF-8 可带 BOM）；都没有则照常免 key 运行。key 只以请求头 `Authorization: Bearer` 发给 `api.openalex.org`，不拼进 URL、重定向不转发、不发给其他主机；报错与日志里一律替换为 `***`。`preflight.py` 只显示"已设/未设"。
 - 批量核验/检索前可先 `python scripts/preflight.py` 自检源连通性 + key 状态。
 - **PDF 全文抽取（可选）** 另需依赖，装进专用 venv，核心不受影响：`python -m venv .venv && .venv/Scripts/python -m pip install -r requirements-pdf.txt`，用该 venv 的 python 跑 `fetch_fulltext.py`；未装则自动回退摘要。
 

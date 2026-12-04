@@ -8,6 +8,7 @@
 退出码: 全部 T1 源可达 0; 有 T1 源不可达 1（T2/T3 不可达只 warn）。只用标准库。
 """
 import sys, os, json, ssl, time, urllib.request
+from verify_citations import OPENALEX_KEY, add_openalex_auth, redact_secret   # 同目录公共逻辑
 
 TIMEOUT = 15
 UA = {"User-Agent": "lit-scout-preflight/0.1 (academic use)"}
@@ -40,12 +41,12 @@ def probe(url, headers=None):
         h.update(headers)
     t0 = time.time()
     try:
-        req = urllib.request.Request(url, headers=h)
+        req = add_openalex_auth(urllib.request.Request(url, headers=h))   # OpenAlex 探测带 key
         with urllib.request.urlopen(req, timeout=TIMEOUT, context=CTX) as r:
             r.read(2048)
             return True, r.status, round((time.time() - t0) * 1000)
     except Exception as e:
-        return False, f"{type(e).__name__}: {str(e)[:60]}", round((time.time() - t0) * 1000)
+        return False, f"{type(e).__name__}: {redact_secret(e)[:60]}", round((time.time() - t0) * 1000)
 
 
 def main():
@@ -58,6 +59,7 @@ def main():
     oa_mail = os.environ.get("OPENALEX_EMAIL")
     print(f"SSL 上下文: {'truststore' if 'truststore' in str(type(CTX)).lower() else 'certifi/默认'}")
     print(f"SEMANTIC_SCHOLAR_API_KEY: {'已设(高配额)' if s2_key else '未设(限流, 失败即跳过)'}")
+    print(f"OPENALEX_API_KEY: {'已设' if OPENALEX_KEY else '未设'}")   # 只报是否设置, 不显示内容
     print(f"OPENALEX_EMAIL: {'已设(polite pool)' if oa_mail else '未设(默认池)'}\n")
     t1_down = []
     for name, tier, url in ENDPOINTS:

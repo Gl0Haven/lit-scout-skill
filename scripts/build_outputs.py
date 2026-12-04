@@ -18,6 +18,7 @@ canonical 原则:
 用法: python build_outputs.py --verdict verdict.json --out <dir> --topic "<主题>"
 """
 import sys, json, re, os, argparse, ssl, unicodedata, urllib.parse, urllib.request, datetime
+from verify_citations import add_openalex_auth   # OpenAlex key 公共逻辑(同目录)
 
 
 def read_text(path):
@@ -59,7 +60,8 @@ ENRICH_MATCH_MIN = 0.82  # 标题检索兜底的相似度门: 低于此不采信
 
 def get(u):
     try:
-        with urllib.request.urlopen(urllib.request.Request(u, headers=UA), timeout=25, context=CTX) as r:
+        req = add_openalex_auth(urllib.request.Request(u, headers=UA))   # 仅 api.openalex.org 带 key
+        with urllib.request.urlopen(req, timeout=25, context=CTX) as r:
             return json.loads(r.read().decode("utf-8", "replace"))
     except Exception:
         return None

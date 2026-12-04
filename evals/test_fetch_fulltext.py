@@ -74,6 +74,20 @@ def run_checks():
             check("process:magic-byte-guard",
                   res["ok"] is False and "PDF" in res.get("error", ""), str(res))
 
+            # 7b) --keep-pdf --pdf-only: 存 PDF(slug 净化), 不抽取、不需要抽取库; 不留 .part
+            ff._get_bytes = lambda u, retries=2: b"%PDF-1.4 fake\n%%EOF"
+            keep = os.path.join(outdir, "pdfs")
+            res = ff.process({"slug": "Smith 2024/x", "arxiv": "1"}, outdir, [], keep_pdf=keep, pdf_only=True)
+            kept = os.path.join(keep, "Smith_2024_x.pdf")
+            check("process:keep-pdf-only",
+                  res["ok"] and res.get("pdf") == kept and os.path.exists(kept)
+                  and not os.path.exists(kept + ".part") and "path" not in res, str(res))
+            # 7c) 非 PDF 内容不落盘到 keep 目录
+            ff._get_bytes = lambda u, retries=2: b"<html>blocked</html>"
+            res = ff.process({"slug": "bad"}, outdir, [], keep_pdf=keep, pdf_only=True)
+            check("process:keep-pdf-guard", res["ok"] is False and not os.path.exists(os.path.join(keep, "bad.pdf")),
+                  str(res))
+
             # 8) extract: 现造 PDF 验证真能抽出文本(需 fitz)
             try:
                 import fitz

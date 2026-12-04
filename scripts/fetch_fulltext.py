@@ -22,6 +22,7 @@ PDF 来源解析顺序：arXiv id → arXiv PDF；否则 OpenAlex(open_access.oa
   {slug:{ok, chars, source_url, method, error?}}。整合进 build_outputs 的 summaries 由 agent 完成。
 """
 import sys, os, json, re, time, argparse, ssl, urllib.parse, urllib.request
+from verify_citations import add_openalex_auth, redact_secret   # OpenAlex key 公共逻辑(同目录)
 
 UA = {"User-Agent": "lit-scout-fulltext/0.1 (academic use)"}
 TIMEOUT = 60
@@ -72,7 +73,8 @@ def _get_bytes(url, retries=2):
     last = None
     for attempt in range(retries + 1):
         try:
-            req = urllib.request.Request(url, headers=UA)
+            # 只有 api.openalex.org(即 _get_json 的 OpenAlex 查询)带 key; PDF/Unpaywall 下载不带
+            req = add_openalex_auth(urllib.request.Request(url, headers=UA))
             with urllib.request.urlopen(req, timeout=TIMEOUT, context=CTX) as r:
                 return r.read()
         except Exception as e:
@@ -172,7 +174,7 @@ def process(rec, outdir, backends, email=None):
     try:
         data = _get_bytes(url)
     except Exception as e:
-        return {"ok": False, "source_url": url, "error": f"下载失败: {type(e).__name__}: {str(e)[:80]}"}
+        return {"ok": False, "source_url": url, "error": f"下载失败: {type(e).__name__}: {redact_secret(e)[:80]}"}
     if not data[:5].startswith(b"%PDF"):
         return {"ok": False, "source_url": url, "error": "下载内容非 PDF(可能是落地页/被拦)"}
     tmp = os.path.join(outdir, slug + ".pdf")

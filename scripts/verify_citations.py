@@ -23,6 +23,46 @@ from difflib import SequenceMatcher
 S2_KEY = os.environ.get("SEMANTIC_SCHOLAR_API_KEY")   # S2: 1req/s -> 高配额
 OA_MAIL = os.environ.get("OPENALEX_EMAIL")            # OpenAlex polite pool, 更稳
 
+# OpenAlex API key(可选, 其他脚本从这里 import):
+#   来源优先级: 环境变量 OPENALEX_API_KEY > 密钥文件(路径取 OPENALEX_KEY_FILE,
+#   默认 ~/.config/key/openalex_key.txt)。都没有 -> None, 行为与无 key 时一致。
+#   只走请求头 Authorization: Bearer, 不拼进 URL; 用 unredirected 头发送, 跟随重定向时不转发给别的主机。
+OPENALEX_HOST = "api.openalex.org"
+DEFAULT_OPENALEX_KEY_FILE = os.path.join(os.path.expanduser("~"), ".config", "key", "openalex_key.txt")
+
+
+def load_openalex_key():
+    key = (os.environ.get("OPENALEX_API_KEY") or "").strip()
+    if key:
+        return key
+    path = os.environ.get("OPENALEX_KEY_FILE") or DEFAULT_OPENALEX_KEY_FILE
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            key = f.read().strip()
+    except OSError:
+        return None
+    return key or None
+
+
+OPENALEX_KEY = load_openalex_key()
+
+
+def is_openalex_url(url):
+    return (urllib.parse.urlsplit(url).hostname or "").lower() == OPENALEX_HOST
+
+
+def add_openalex_auth(req):
+    """仅给发往 api.openalex.org 的请求加 Bearer 头; 其他主机(PDF/Unpaywall/重定向目标)不带。"""
+    if OPENALEX_KEY and is_openalex_url(req.full_url):
+        req.add_unredirected_header("Authorization", "Bearer " + OPENALEX_KEY)
+    return req
+
+
+def redact_secret(text):
+    """报错/日志落盘前把 key 换成 ***(先脱敏再截断, 防截出半截 key)。"""
+    s = str(text)
+    return s.replace(OPENALEX_KEY, "***") if OPENALEX_KEY else s
+
 
 def _build_ssl_ctx():
     """默认 SSL 上下文在 Windows/python.org 版常缺 CA, 导致 arXiv 等严格链站点
@@ -55,7 +95,7 @@ def reset_query_errors():
 
 
 def record_query_error(source, exc):
-    msg = str(exc).replace("\n", " ")[:160]
+    msg = redact_secret(exc).replace("\n", " ")[:160]
     QUERY_ERRORS.append({"source": source, "error": f"{type(exc).__name__}: {msg}"})
 
 
@@ -116,7 +156,7 @@ def _get(url, headers=None):
     h = dict(UA)
     if headers:
         h.update(headers)
-    req = urllib.request.Request(url, headers=h)
+    req = add_openalex_auth(urllib.request.Request(url, headers=h))
     with urllib.request.urlopen(req, timeout=TIMEOUT, context=CTX) as r:
         return r.read().decode("utf-8", "replace")
 

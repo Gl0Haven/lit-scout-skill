@@ -50,9 +50,10 @@ description: >-
 
 ## 共享底座
 
-**检索源**（见 `references/sources.md`）：arXiv（ML 主战场）+ CrossRef + OpenAlex/Semantic Scholar（引用图）+ **GitHub（论文级代码/复现仓库检索）** + consensus（若已连该 MCP；未连则自动跳过、不影响其余源）+ 必要时 WebFetch 落地页/PDF。多角度互盲扫，避免单一检索漏网。
+**检索源**（见 `references/sources.md`）：arXiv（ML 主战场）+ CrossRef + OpenAlex/Semantic Scholar（引用图）+ **GitHub（论文级代码/复现仓库检索）** + consensus（若已连该 MCP；未连则自动跳过、不影响其余源）+ 必要时抓取落地页/PDF。多角度互盲扫，避免单一检索漏网。
 
-**Agent 编排**（prompt 在 `agents/`，用到才加载；可复用）：
+**Agent 编排**（prompt 在 `agents/`，用到才加载；可复用）。下文“派 X”指按 `agents/X.md` 执行该角色：当前工具支持子代理且用户允许时可以拆出去并行，否则在本对话里依次执行；两种方式都要汇总去重，再过同一道验证门。
+
 - `scout_agent` — 多角度检索，返回候选论文（只来自工具返回）
 - `citation_graph_agent` — 前向(谁引了它)/后向(它引了谁)扩展
 - `extractor_agent` — 逐篇执行三遍式阅读，产 `summaries v2`（5Cs 初筛 → 主张/图表证据 → Reviewer 复核）并抽方法/数据集/指标/venue/贡献 + **GitHub 代码仓库**

@@ -8,7 +8,7 @@ description: 解析种子论文的元数据 + 参考文献列表，作为引用�
 任务：从用户给的种子论文（PDF 路径 / arXiv id / DOI / 落地页）抽取元数据与参考文献。
 
 步骤：
-1. 拿到全文/落地页（本地 PDF 用 Read；arXiv/DOI 用 WebFetch 或对应 API）。
+1. 拿到全文/落地页（本地 PDF 用文件读取工具；arXiv/DOI 用网页抓取工具或对应 API）。
 2. 抽种子元数据：title/authors/year/venue/doi/arxiv。
 3. 抽参考文献列表（尽量带 title/作者/年；能解析到 DOI/arXiv 更好）。
 

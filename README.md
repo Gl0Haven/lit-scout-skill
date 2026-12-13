@@ -5,12 +5,20 @@
 核心承诺：**正式书目不接收未经验证的引用**。论文、DOI、作者只能来自检索工具真实返回；每条引用经多源检索命中真实 DOI/arXiv 并完成元数据比对后才进入 confirmed，灰区保留给人工或原文裁决。`confirmed` 证明论文身份真实，不等于论文结论、指标或质量已经自动核实；后者必须依赖全文 evidence、locator 与 Trust 层。
 
 ## 安装
-将仓库放到 Claude Code 或 Codex 的 skill 根目录，并保持目录名为 `lit-scout`：
+把仓库克隆到所用工具的技能目录，并保持目录名为 `lit-scout`：
+
+| 工具 | 技能目录 |
+|---|---|
+| Claude Code | `~/.claude/skills/lit-scout` |
+| Codex | `~/.agents/skills/lit-scout`（已装在 `~/.codex/skills/` 的可以不动） |
+| Antigravity | `~/.gemini/config/skills/lit-scout` |
+| 只给单个项目用（Codex、Antigravity） | `<项目根>/.agents/skills/lit-scout` |
+
+以 Codex 为例，从本仓库的 **Code → HTTPS** 复制克隆地址，按提示粘贴。其他工具换掉目标路径：
 
 ```powershell
 $repo = Read-Host 'Repository HTTPS URL'
-git clone -- "$repo" "$HOME\.claude\skills\lit-scout"
-# Codex 可改为：$HOME\.codex\skills\lit-scout
+git clone -- "$repo" "$HOME\.agents\skills\lit-scout"
 ```
 
 ## 五种模式

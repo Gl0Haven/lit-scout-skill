@@ -3,15 +3,15 @@
 ## 检索源
 | 源 | 用途 | 接入 | 备注 |
 |---|---|---|---|
-| arXiv | ML/CV/EE 主战场、预印本 | `http://export.arxiv.org/api/query`（verify 脚本已用）/ WebSearch | 标题精确检索用 `ti:"..."` |
+| arXiv | ML/CV/EE 主战场、预印本 | `http://export.arxiv.org/api/query`（verify 脚本已用）/ 网页搜索 | 标题精确检索用 `ti:"..."` |
 | CrossRef | DOI 解析、正式发表元数据 | `https://api.crossref.org/works`（脚本已用） | 礼貌限流，带 UA |
 | OpenAlex | 引用图、机构/作者、引用数 | `https://api.openalex.org/works` | **已接入 verify_citations.py**(标题兜底核验)；也供 citation_graph_agent |
 | Semantic Scholar | 前后向引用、TLDR、广覆盖 | Graph API | **已接入 verify**；无 key 限流严, 失败即跳过 |
 | DBLP | CS/IEEE/ACM 书目(计算机/工程命中率最高) | `dblp.org/search/publ/api` | **已接入 verify**；免 key、稳 |
 | consensus | 主张级证据检索 | 可选 MCP（连了才用） | 环境相关：未连接则自动跳过、不影响其余源；用其返回的真实论文，遵守其引用格式要求 |
-| **GitHub** | **论文级代码/复现仓库** | GitHub 搜索 API `api.github.com/search/repositories` 或 WebSearch | 见下"论文级代码检索" |
-| Papers with Code | 论文↔代码↔SOTA 榜 | WebFetch/WebSearch | 补充代码与 benchmark 链接 |
-| WebFetch/WebSearch | 落地页/PDF/补漏 | 内置 | 仅作补充，仍须过验证门 |
+| **GitHub** | **论文级代码/复现仓库** | GitHub 搜索 API `api.github.com/search/repositories` 或网页搜索 | 见下"论文级代码检索" |
+| Papers with Code | 论文↔代码↔SOTA 榜 | 网页抓取/网页搜索 | 补充代码与 benchmark 链接 |
+| 网页抓取/网页搜索 | 落地页/PDF/补漏 | 内置 | 仅作补充，仍须过验证门 |
 
 ## 源分层与回退路由（T1/T2/T3，融合自 nature-academic-search）
 
@@ -21,7 +21,7 @@
 |---|---|---|---|
 | **T1** | API 稳定、结构化、免 key | CrossRef(DOI)、arXiv、OpenAlex、DBLP(CS) | 先用；某个挂了 → 同层其余源补 |
 | **T2** | API 但有限/限流 | Semantic Scholar(无 key 限流严)、bioRxiv/medRxiv(跨学科时) | T1 不足时补；S2 失败即跳过(fail-safe) |
-| **T3** | 抓取/不稳定/需机构权限 | Papers with Code、WebFetch 落地页、(consensus 连了才用) | 兜底；**须提示"结果可能不全"** |
+| **T3** | 抓取/不稳定/需机构权限 | Papers with Code、网页抓取落地页、(consensus 连了才用) | 兜底；**须提示"结果可能不全"** |
 
 **回退规则**（已体现在 `verify_citations.py` 的多源核验里）：
 1. 有 DOI/arXiv id → 先按 id 在 T1 确认（最权威）；

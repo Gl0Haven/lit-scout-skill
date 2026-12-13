@@ -39,9 +39,9 @@
    `fetch.json` 记下每篇的来源 URL 和失败原因；失败的论文如实留在清单里，不换别的论文顶替。
 6. 交给 paper-figure：
    ```bash
-   PF=~/.claude/skills/paper-figure/scripts
-   python $PF/corpus.py build figcorpus/pdfs --out figcorpus --meta figcorpus/figcorpus.json --crops
-   python $PF/corpus.py profile figcorpus/figures.jsonl
+   PF="<paper-figure 技能目录>/scripts"   # 换成实际安装路径
+   python "$PF/corpus.py" build figcorpus/pdfs --out figcorpus --meta figcorpus/figcorpus.json --crops
+   python "$PF/corpus.py" profile figcorpus/figures.jsonl
    ```
    之后的编码、精读和把结论变成设计约束，按 paper-figure 的 `references/reference-study.md` 第 6 节做。
 

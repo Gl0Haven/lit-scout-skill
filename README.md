@@ -98,7 +98,6 @@ lit-scout/
 │   ├── trigger-eval.json    # 触发评测集
 │   ├── gold-citations.json  # 验证门回归 gold set (已知真/假引用)
 │   ├── run_gold.py          # 跑 gold set, 报混淆矩阵 + 校验 0幻觉不变量
-│   ├── fixtures/            # 总结/全文来源的离线 E2E fixtures
 │   ├── test_fetch_fulltext.py # fetch_fulltext 离线单测(mock 网络: resolver 分支 + %PDF 守卫 + 抽取)
 │   └── test_summary_pipeline.py # summaries v2 归一化、渲染、schema 与离线 E2E 回归
 ├── requirements.txt         # 可选 truststore/certifi (HTTPS 证书)

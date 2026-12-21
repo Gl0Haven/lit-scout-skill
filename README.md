@@ -102,7 +102,7 @@ lit-scout/
 │   └── test_summary_pipeline.py # summaries v2 归一化、渲染、schema 与离线 E2E 回归
 ├── requirements.txt         # 可选 truststore/certifi (HTTPS 证书)
 ├── requirements-pdf.txt     # 可选 PDF 全文抽取 (PyMuPDF/pymupdf4llm/pdfplumber, 装进 .venv)
-└── LICENSE                  # MIT
+└── LICENSE                  # MITNC-1.0
 ```
 
 可信度层(Trust)：confirmed 只代表"真实存在"，build_outputs 另算 **撤稿/评审层(preprint/report/conference/journal)/引用热度/版本状态/期刊质量软信号**，并结合验证门的**跨索引三角验证**，report 出「可信度告警」(撤稿禁作 baseline、纯预印本、单索引存疑、venue 元数据稀薄)。人工类型覆盖后会同步派生 Trust 标签；**存在性 ≠ 可信度**。
@@ -148,4 +148,4 @@ python -m unittest discover -s evals -p "test_*.py"
 - **触发评测**：`evals/trigger-eval.json`（25 条，含模糊领域/稿件核验等正反例），核对 skill 描述的触发准确度。
 
 ## License
-MIT，见 [LICENSE](LICENSE)。
+本项目原创部分采用 [MITNC-1.0](LICENSE)（MIT + NO CLAUDE）。第三方材料保留各自的许可与署名。
